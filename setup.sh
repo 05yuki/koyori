@@ -30,6 +30,10 @@ if [[ -n "$NVCC" ]]; then
     "$ROOT/csrc/p12_ple.cu" -o "$ROOT/csrc/libp12_ple.so"
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
     "$ROOT/csrc/sm70_fp8_decode.cu" -o "$ROOT/csrc/libsm70_fp8_decode.so"
+  "$NVCC" -O3 -std=c++17 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
+    "$ROOT/csrc/p12h.cu" -o "$ROOT/csrc/libp12h.so"
+  "$NVCC" -O3 -std=c++17 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
+    "$ROOT/csrc/p11b.cu" -o "$ROOT/csrc/libp11b.so"
 else
   echo "NOTE: nvcc not found; skipping CUDA kernels and building CPU packer (libp12_cpu.so) only." >&2
 fi
@@ -47,7 +51,7 @@ if [[ -n "$NVCC" ]]; then
   BUILT_LIBS+=(
     "$ROOT/csrc/libp12_v2.so" "$ROOT/csrc/libp12_moe.so"
     "$ROOT/csrc/libp12_kv.so" "$ROOT/csrc/libp12_ple.so"
-    "$ROOT/csrc/libsm70_fp8_decode.so"
+    "$ROOT/csrc/libsm70_fp8_decode.so" "$ROOT/csrc/libp12h.so" "$ROOT/csrc/libp11b.so"
   )
 fi
 echo "Built:"
