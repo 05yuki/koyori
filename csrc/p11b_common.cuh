@@ -70,20 +70,27 @@ __device__ __host__ __forceinline__ P11BLut4 p11b_make_lut4(uint64_t lo, uint64_
 }
 
 __device__ __forceinline__ uint32_t p11b_u12_to_sel(uint32_t u12) {
-  return (u12 & 0x0007u)
-       | ((u12 & 0x0038u) << 1)
-       | ((u12 & 0x01C0u) << 2)
-       | ((u12 & 0x0E00u) << 3);
+  const uint32_t x = (u12 & 0x03Fu) | ((u12 & 0xFC0u) << 2);
+  return (x & 0x0707u) | ((x & 0x3838u) << 1);
 }
 
 __device__ __forceinline__ uint32_t p11b_exp4(uint32_t u12, uint32_t b3_4, P11BLut4 lut) {
   const uint32_t sel = p11b_u12_to_sel(u12);
   const uint32_t e_lo = __byte_perm(lut.w0, lut.w1, sel);
   const uint32_t e_hi = __byte_perm(lut.w2, lut.w3, sel);
-  const uint32_t m_sel = (((b3_4 & 0x5u) * 0x0104u) & 0x0404u)
-                       | (((b3_4 & 0xAu) * 0x0820u) & 0x4040u);
-  const uint32_t m = __byte_perm(0u, 0xFFFFFFFFu, m_sel);
+  const uint32_t m = ((b3_4 * 0x00204081u) & 0x01010101u) * 0xFFu;
   return (e_lo & ~m) | (e_hi & m);
+}
+
+__device__ __forceinline__ void p11b_decode4_bf16x2_nob3(
+    uint32_t sm4, uint32_t u12, P11BLut4 lut,
+    uint32_t& bf01, uint32_t& bf23) {
+  const uint32_t sel = p11b_u12_to_sel(u12);
+  const uint32_t exp4 = __byte_perm(lut.w0, lut.w1, sel);
+  const uint32_t lo = (sm4 & 0x7f7f7f7fu) | ((exp4 << 7) & 0x80808080u);
+  const uint32_t hi = (sm4 & 0x80808080u) | ((exp4 >> 1) & 0x7f7f7f7fu);
+  bf01 = __byte_perm(lo, hi, 0x5140u);
+  bf23 = __byte_perm(lo, hi, 0x7362u);
 }
 
 __device__ __forceinline__ void p11b_decode4_bf16x2(
