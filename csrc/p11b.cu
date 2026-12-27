@@ -1,47 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// Koyori p11b: SM70..SM120 100% bit-exact parallel sub-12-bit lossless BF16 weight format & GEMV.
+// Koyori p11b: SM70..SM120 100% bit-exact parallel lossless BF16 weight format & GEMV.
 //   - Zero serial dependency, zero SMEM, zero SHFL, 100% 128B coalesced u32x3 loads!
 //   - Separates 4-bit exponent codes into dense 3-bit low plane (32 elems = 3 x uint32_t = 12B)
 //     and sparse bit[3] masks (~17% non-zero, O(1) __popc indexed).
-//   - Fuses directly with P12Lut4 1-PRMT fast path (~96% of 4-elem groups decode in 1 __byte_perm!).
-//   - Beats p12 inline GEMV on V100 (1.003x..1.051x at M=1) while saving 5.9% VRAM vs p12 (-29.4% vs BF16).
 
-#include "p12_common.cuh"
+#include "p11b_common.cuh"
 #include <cuda_fp16.h>
+#include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include <stdint.h>
-
-__device__ __forceinline__ uint32_t p11b_u12_to_sel(uint32_t u12) {
-  return (u12 & 0x0007u)
-       | ((u12 & 0x0038u) << 1)
-       | ((u12 & 0x01C0u) << 2)
-       | ((u12 & 0x0E00u) << 3);
-}
-
-__device__ __forceinline__ uint32_t p11b_exp4(uint32_t u12, uint32_t b3_4, P12Lut4 lut) {
-  const uint32_t sel = p11b_u12_to_sel(u12);
-  const uint32_t e_lo = __byte_perm(lut.w0, lut.w1, sel);
-  const uint32_t e_hi = __byte_perm(lut.w2, lut.w3, sel);
-  const uint32_t m_sel = (((b3_4 & 0x5u) * 0x0104u) & 0x0404u)
-                       | (((b3_4 & 0xAu) * 0x0820u) & 0x4040u);
-  const uint32_t m = __byte_perm(0u, 0xFFFFFFFFu, m_sel);
-  return (e_lo & ~m) | (e_hi & m);
-}
-
-__device__ __forceinline__ void p11b_decode4_bf16x2(
-    uint32_t sm4, uint32_t u12, uint32_t b3_4, P12Lut4 lut,
-    uint32_t& bf01, uint32_t& bf23) {
-  const uint32_t exp4 = p11b_exp4(u12, b3_4, lut);
-  const uint32_t sm01 = __byte_perm(sm4, 0u, 0x4140u);
-  const uint32_t ex01 = __byte_perm(exp4, 0u, 0x4140u);
-  bf01 = ((sm01 & 0x00800080u) << 8) | (ex01 << 7) | (sm01 & 0x007F007Fu);
-  const uint32_t sm23 = __byte_perm(sm4, 0u, 0x4342u);
-  const uint32_t ex23 = __byte_perm(exp4, 0u, 0x4342u);
-  bf23 = ((sm23 & 0x00800080u) << 8) | (ex23 << 7) | (sm23 & 0x007F007Fu);
-}
+#include <type_traits>
 
 __device__ __forceinline__ void p11b_decode4_h2(
-    uint32_t sm4, uint32_t u12, uint32_t b3_4, P12Lut4 lut,
+    uint32_t sm4, uint32_t u12, uint32_t b3_4, P11BLut4 lut,
     __half2& h01, __half2& h23) {
   uint32_t bf01, bf23;
   p11b_decode4_bf16x2(sm4, u12, b3_4, lut, bf01, bf23);
@@ -61,18 +32,18 @@ __device__ __forceinline__ float p11b_dot8_h2_u4(
 }
 
 // ---------------- 1) Full-128B Coalesced Parallel GEMV (M=1..4) ----------------
-template <int M_BATCH, bool kAligned1024>
-__global__ void __launch_bounds__(128, 8)
-k_p11b_gemv_h16(const uint8_t* __restrict__ sm,
+template <int M_BATCH, bool kAligned1024, class T>
+__global__ void __launch_bounds__(128, M_BATCH <= 2 ? 8 : 6)
+k_p11b_gemv(const uint8_t* __restrict__ sm,
                 const uint32_t* __restrict__ ex3_w,
                 const uint2* __restrict__ tile_meta3,
                 const uint16_t* __restrict__ b3_vals,
                 const int32_t* __restrict__ rowptr,
                 const int32_t* __restrict__ ecol,
                 const float* __restrict__ eval,
-                const __half* __restrict__ x,
-                __half* __restrict__ y,
-                int rows, int cols, P12Lut4 lut) {
+                const T* __restrict__ x,
+                T* __restrict__ y,
+                int rows, int cols, P11BLut4 lut) {
   const int warp_in_blk = threadIdx.x >> 5;
   const int lane = threadIdx.x & 31;
   const int r = (blockIdx.x << 2) + warp_in_blk;
@@ -94,30 +65,57 @@ k_p11b_gemv_h16(const uint8_t* __restrict__ sm,
   for (int m = 0; m < M_BATCH; ++m) acc[m] = 0.f;
 
   auto step16 = [&](int q, uint32_t g0, uint32_t g1, uint32_t g2, uint32_t g3, uint32_t b3) {
-    const uint4 v4 = p12_ld_stream_u4(a16 + q);
-    __half2 h0, h1, h2, h3;
-    p11b_decode4_h2(v4.x, g0, b3 & 0xFu, lut, h0, h1);
-    p11b_decode4_h2(v4.y, g1, (b3 >> 4) & 0xFu, lut, h2, h3);
+    const uint4 v4 = p11b_ld_stream_u4(a16 + q);
+    if constexpr (std::is_same_v<T, __nv_bfloat16>) {
+      uint4 inputs[M_BATCH][2];
 #pragma unroll
-    for (int m = 0; m < M_BATCH; ++m) {
-      acc[m] = p11b_dot8_h2_u4(h0, h1, h2, h3,
-                               p12_ld_ca_u4(x8_base + static_cast<size_t>(m) * n8 + (q << 1)), acc[m]);
-    }
-    p11b_decode4_h2(v4.z, g2, (b3 >> 8) & 0xFu, lut, h0, h1);
-    p11b_decode4_h2(v4.w, g3, b3 >> 12, lut, h2, h3);
+      for (int m = 0; m < M_BATCH; ++m) {
+        const uint4* src = x8_base + size_t(m)*n8 + q*2;
+        inputs[m][0] = __ldg(src);
+        inputs[m][1] = __ldg(src + 1);
+      }
+      const uint32_t sign[4] = {v4.x, v4.y, v4.z, v4.w};
+      const uint32_t low[4] = {g0, g1, g2, g3};
 #pragma unroll
-    for (int m = 0; m < M_BATCH; ++m) {
-      acc[m] = p11b_dot8_h2_u4(h0, h1, h2, h3,
-                               p12_ld_ca_u4(x8_base + static_cast<size_t>(m) * n8 + (q << 1) + 1), acc[m]);
+      for (int j = 0; j < 4; ++j) {
+        uint32_t w0, w1;
+        p11b_decode4_bf16x2(sign[j], low[j], (b3 >> (4*j)) & 15, lut, w0, w1);
+#pragma unroll
+        for (int m = 0; m < M_BATCH; ++m) {
+          const uint4 v = inputs[m][j/2];
+          const uint2 xv = j%2 ? make_uint2(v.z,v.w) : make_uint2(v.x,v.y);
+          float z = acc[m];
+          z = fmaf(__uint_as_float(w0 << 16), __uint_as_float(xv.x << 16), z);
+          z = fmaf(__uint_as_float(w0 & 0xffff0000u), __uint_as_float(xv.x & 0xffff0000u), z);
+          z = fmaf(__uint_as_float(w1 << 16), __uint_as_float(xv.y << 16), z);
+          acc[m] = fmaf(__uint_as_float(w1 & 0xffff0000u), __uint_as_float(xv.y & 0xffff0000u), z);
+        }
+      }
+    } else {
+      __half2 h0, h1, h2, h3;
+      p11b_decode4_h2(v4.x, g0, b3 & 0xFu, lut, h0, h1);
+      p11b_decode4_h2(v4.y, g1, (b3 >> 4) & 0xFu, lut, h2, h3);
+  #pragma unroll
+      for (int m = 0; m < M_BATCH; ++m) {
+        acc[m] = p11b_dot8_h2_u4(h0, h1, h2, h3,
+                                 p11b_ld_ca_u4(x8_base + static_cast<size_t>(m) * n8 + (q << 1)), acc[m]);
+      }
+      p11b_decode4_h2(v4.z, g2, (b3 >> 8) & 0xFu, lut, h0, h1);
+      p11b_decode4_h2(v4.w, g3, b3 >> 12, lut, h2, h3);
+  #pragma unroll
+      for (int m = 0; m < M_BATCH; ++m) {
+        acc[m] = p11b_dot8_h2_u4(h0, h1, h2, h3,
+                                 p11b_ld_ca_u4(x8_base + static_cast<size_t>(m) * n8 + (q << 1) + 1), acc[m]);
+      }
     }
   };
 
   for (int p = 0; p < n_pairs; ++p) {
     const int t0 = p << 1;
     const int t1 = t0 + 1;
-    const uint32_t u0 = p12_ld_stream_u32(e3_ptr);
-    const uint32_t u1 = p12_ld_stream_u32(e3_ptr + 32);
-    const uint32_t u2 = p12_ld_stream_u32(e3_ptr + 64);
+    const uint32_t u0 = p11b_ld_stream_u32(e3_ptr);
+    const uint32_t u1 = p11b_ld_stream_u32(e3_ptr + 32);
+    const uint32_t u2 = p11b_ld_stream_u32(e3_ptr + 64);
     e3_ptr += 96;
 
     const int q0 = t0 * 32 + lane;
@@ -149,6 +147,7 @@ k_p11b_gemv_h16(const uint8_t* __restrict__ sm,
     }
   }
 
+  __syncwarp();
   if (rowptr != nullptr) {
     const int s0 = __ldg(rowptr + r);
     const int s1 = __ldg(rowptr + r + 1);
@@ -157,7 +156,7 @@ k_p11b_gemv_h16(const uint8_t* __restrict__ sm,
       const int c = __ldg(ecol + i);
 #pragma unroll
       for (int m = 0; m < M_BATCH; ++m) {
-        acc[m] = fmaf(ev, __half2float(__ldg(x + static_cast<size_t>(m) * cols + c)), acc[m]);
+        acc[m] = fmaf(ev, float(x[static_cast<size_t>(m) * cols + c]), acc[m]);
       }
     }
   }
@@ -166,7 +165,7 @@ k_p11b_gemv_h16(const uint8_t* __restrict__ sm,
   for (int m = 0; m < M_BATCH; ++m) {
     float a = acc[m];
     for (int o = 16; o > 0; o >>= 1) a += __shfl_down_sync(0xffffffffu, a, o);
-    if (lane == 0) y[static_cast<size_t>(m) * rows + r] = __float2half(a);
+    if (lane == 0) y[static_cast<size_t>(m) * rows + r] = T(a);
   }
 }
 
@@ -180,7 +179,7 @@ k_p11b_unpack_bf16(const uint8_t* __restrict__ sm,
                    const int32_t* __restrict__ ecol,
                    const float* __restrict__ eval,
                    uint16_t* __restrict__ out_bf16,
-                   int rows, int cols, P12Lut4 lut) {
+                   int rows, int cols, P11BLut4 lut) {
   const int warp_in_blk = threadIdx.x >> 5;
   const int lane = threadIdx.x & 31;
   const int r = (blockIdx.x << 2) + warp_in_blk;
@@ -197,7 +196,7 @@ k_p11b_unpack_bf16(const uint8_t* __restrict__ sm,
   const uint32_t lane_mask_lt = (1u << lane) - 1u;
 
   auto emit16 = [&](int q, uint32_t g0, uint32_t g1, uint32_t g2, uint32_t g3, uint32_t b3) {
-    const uint4 v4 = p12_ld_stream_u4(a16 + q);
+    const uint4 v4 = p11b_ld_stream_u4(a16 + q);
     uint4 out0, out1;
     p11b_decode4_bf16x2(v4.x, g0, b3 & 0xFu, lut, out0.x, out0.y);
     p11b_decode4_bf16x2(v4.y, g1, (b3 >> 4) & 0xFu, lut, out0.z, out0.w);
@@ -210,9 +209,9 @@ k_p11b_unpack_bf16(const uint8_t* __restrict__ sm,
   for (int p = 0; p < n_pairs; ++p) {
     const int t0 = p << 1;
     const int t1 = t0 + 1;
-    const uint32_t u0 = p12_ld_stream_u32(e3_ptr);
-    const uint32_t u1 = p12_ld_stream_u32(e3_ptr + 32);
-    const uint32_t u2 = p12_ld_stream_u32(e3_ptr + 64);
+    const uint32_t u0 = p11b_ld_stream_u32(e3_ptr);
+    const uint32_t u1 = p11b_ld_stream_u32(e3_ptr + 32);
+    const uint32_t u2 = p11b_ld_stream_u32(e3_ptr + 64);
     e3_ptr += 96;
 
     const int q0 = t0 * 32 + lane;
@@ -244,6 +243,7 @@ k_p11b_unpack_bf16(const uint8_t* __restrict__ sm,
     }
   }
 
+  __syncwarp();
   if (rowptr != nullptr) {
     const int s0 = __ldg(rowptr + r);
     const int s1 = __ldg(rowptr + r + 1);
@@ -280,7 +280,7 @@ __device__ __forceinline__ void p11b_hmma_k8_smem_step(
 #endif
 
 __device__ __forceinline__ uint4 p11b_decode8_h16(
-    uint2 sm8, uint32_t g24, uint32_t b3_8, P12Lut4 lut) {
+    uint2 sm8, uint32_t g24, uint32_t b3_8, P11BLut4 lut) {
   __half2 h0, h1, h2, h3;
   p11b_decode4_h2(sm8.x, g24 & 0xFFFu, b3_8 & 0xFu, lut, h0, h1);
   p11b_decode4_h2(sm8.y, (g24 >> 12) & 0xFFFu, b3_8 >> 4, lut, h2, h3);
@@ -299,7 +299,7 @@ k_p11b_hmma_m8(const uint8_t* __restrict__ sm,
                const float* __restrict__ eval,
                const __half* __restrict__ a,
                __half* __restrict__ out,
-               int m, int n, int k, P12Lut4 lut) {
+               int m, int n, int k, P11BLut4 lut) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 700)
   __shared__ alignas(16) uint4 smem_u4[512];
   const int tile = static_cast<int>(blockIdx.x);
@@ -439,12 +439,81 @@ cudaError_t p11b_hmma_m8_cuda(
     cudaStream_t stream) {
   if (m <= 0 || m > 8 || n <= 0 || (n & 7) != 0 || k <= 0 || (k & 511) != 0)
     return cudaErrorInvalidValue;
-  const P12Lut4 lut = p12_make_lut4(lut_lo, lut_hi);
+  const P11BLut4 lut = p11b_make_lut4(lut_lo, lut_hi);
   dim3 grid(n / 8);
   dim3 block(128);
   k_p11b_hmma_m8<<<grid, block, 0, stream>>>(
       sm, ex3_q4, step_meta3, b3_vals, rowptr, ecol, eval, a, out, m, n, k, lut);
   return cudaGetLastError();
+}
+
+} // extern "C"
+
+template<class T>
+cudaError_t launch_gemv(
+    const uint8_t* sm, const uint32_t* ex3_w, const uint2* tile_meta3,
+    const uint16_t* b3_vals,
+    const int32_t* rowptr, const int32_t* ecol, const float* eval,
+    const T* x, T* y,
+    int M, int rows, int cols, uint64_t lut_lo, uint64_t lut_hi,
+    cudaStream_t stream) {
+  if (M <= 0 || rows <= 0 || cols <= 0 || (cols & 15) != 0) return cudaErrorInvalidValue;
+  const P11BLut4 lut = p11b_make_lut4(lut_lo, lut_hi);
+  dim3 grid((rows + 3) / 4);
+  dim3 block(128);
+  const bool aligned = ((cols & 1023) == 0);
+  int off = 0;
+  while (off < M) {
+    const int rem = M - off;
+    const T* xm = x + static_cast<size_t>(off) * cols;
+    T* ym = y + static_cast<size_t>(off) * rows;
+    if (rem >= 4) {
+      if (aligned)
+        k_p11b_gemv<4, true><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      else
+        k_p11b_gemv<4, false><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      off += 4;
+    } else if (rem == 3) {
+      if (aligned)
+        k_p11b_gemv<3, true><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      else
+        k_p11b_gemv<3, false><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      off += 3;
+    } else if (rem == 2) {
+      if (aligned)
+        k_p11b_gemv<2, true><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      else
+        k_p11b_gemv<2, false><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      off += 2;
+    } else {
+      if (aligned)
+        k_p11b_gemv<1, true><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      else
+        k_p11b_gemv<1, false><<<grid, block, 0, stream>>>(
+            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
+      off += 1;
+    }
+  }
+  return cudaGetLastError();
+}
+
+extern "C" {
+cudaError_t p11b_gemv_bf16_cuda(
+    const uint8_t* sm, const uint32_t* ex3_w, const uint2* tile_meta3,
+    const uint16_t* b3_vals,
+    const int32_t* rowptr, const int32_t* ecol, const float* eval,
+    const __nv_bfloat16* x, __nv_bfloat16* y,
+    int M, int rows, int cols, uint64_t lut_lo, uint64_t lut_hi,
+    cudaStream_t stream) {
+  return launch_gemv(sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval,
+                     x, y, M, rows, cols, lut_lo, lut_hi, stream);
 }
 
 cudaError_t p11b_gemv_h16_cuda(
@@ -454,51 +523,8 @@ cudaError_t p11b_gemv_h16_cuda(
     const __half* x, __half* y,
     int M, int rows, int cols, uint64_t lut_lo, uint64_t lut_hi,
     cudaStream_t stream) {
-  if (M <= 0 || rows <= 0 || cols <= 0 || (cols & 15) != 0) return cudaErrorInvalidValue;
-  const P12Lut4 lut = p12_make_lut4(lut_lo, lut_hi);
-  dim3 grid((rows + 3) / 4);
-  dim3 block(128);
-  const bool aligned = ((cols & 1023) == 0);
-  int off = 0;
-  while (off < M) {
-    const int rem = M - off;
-    const __half* xm = x + static_cast<size_t>(off) * cols;
-    __half* ym = y + static_cast<size_t>(off) * rows;
-    if (rem >= 4) {
-      if (aligned)
-        k_p11b_gemv_h16<4, true><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      else
-        k_p11b_gemv_h16<4, false><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      off += 4;
-    } else if (rem == 3) {
-      if (aligned)
-        k_p11b_gemv_h16<3, true><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      else
-        k_p11b_gemv_h16<3, false><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      off += 3;
-    } else if (rem == 2) {
-      if (aligned)
-        k_p11b_gemv_h16<2, true><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      else
-        k_p11b_gemv_h16<2, false><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      off += 2;
-    } else {
-      if (aligned)
-        k_p11b_gemv_h16<1, true><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      else
-        k_p11b_gemv_h16<1, false><<<grid, block, 0, stream>>>(
-            sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval, xm, ym, rows, cols, lut);
-      off += 1;
-    }
-  }
-  return cudaGetLastError();
+  return launch_gemv(sm, ex3_w, tile_meta3, b3_vals, rowptr, ecol, eval,
+                     x, y, M, rows, cols, lut_lo, lut_hi, stream);
 }
 
 cudaError_t p11b_unpack_bf16_cuda(
@@ -508,7 +534,7 @@ cudaError_t p11b_unpack_bf16_cuda(
     uint16_t* out_bf16, int rows, int cols, uint64_t lut_lo, uint64_t lut_hi,
     cudaStream_t stream) {
   if (rows <= 0 || cols <= 0 || (cols & 15) != 0) return cudaErrorInvalidValue;
-  const P12Lut4 lut = p12_make_lut4(lut_lo, lut_hi);
+  const P11BLut4 lut = p11b_make_lut4(lut_lo, lut_hi);
   dim3 grid((rows + 3) / 4);
   dim3 block(128);
   k_p11b_unpack_bf16<<<grid, block, 0, stream>>>(

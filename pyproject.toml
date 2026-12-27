@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "koyori"
 version = "0.3.0"
-description = "Koyori: lossless 12-bit BF16 linear & MoE weights (p12) and 12-bit BF16-precision KV cache (p12-KV) for PyTorch, CUDA, Vulkan, Metal, and vLLM"
+description = "Koyori split-plane BF16 weight compression and inference kernels for PyTorch, CUDA, Vulkan, Metal and vLLM"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["numpy"]
 
 [project.optional-dependencies]
 serve = ["torch>=2.4", "vllm"]
@@ -27,4 +27,4 @@ where = ["python"]
 include = ["koyori*", "yuzuri_1cat*", "llm_fold12*"]
 
 [tool.setuptools.package-data]
-yuzuri_1cat = ["_libs/*.so"]
+yuzuri_1cat = ["_libs/libp11b*.so", "_libs/libsm70_fp8_decode.so"]

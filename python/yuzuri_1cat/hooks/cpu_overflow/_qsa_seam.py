@@ -11,12 +11,12 @@ from yuzuri_1cat.hooks.cpu_overflow._qsa_hot_cache import (
     _QsaSpanHotCache,
     _load_qsa_span_lib,
 )
-from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
+from yuzuri_1cat.hooks.cpu_overflow._shm_p11b import (
     _STATE,
-    _cpu_ovf_p12_enabled,
+    _cpu_ovf_p11b_enabled,
     _is_cuda_capturing,
     _current_overflow_bytes as _overflow_bytes,
-    _p12_ovf_tok_bytes,
+    _p11b_ovf_tok_bytes,
     _read_cpu_overflow_blocks,
     _stage_cpu_overflow_blocks_to_gpu,
     _sync_shm_write_py,
@@ -172,9 +172,9 @@ def _hook_qwen4_qsa(m) -> None:
                     if (
                         hc is not None
                         and _slib is not None
-                        and hasattr(_slib, "p12_qsa_decode_step_bt")
-                        and hasattr(_slib, "p12_qsa_write_gpu_slots_cuda")
-                        and hasattr(_slib, "p12_qsa_span_update_cuda")
+                        and hasattr(_slib, "p11b_qsa_decode_step_bt")
+                        and hasattr(_slib, "p11b_qsa_write_gpu_slots_cuda")
+                        and hasattr(_slib, "p11b_qsa_span_update_cuda")
                         and 0 < num_tokens <= 8
                         and query.dim() in (2, 3)
                         and (query.dim() != 2 or _wbuf is not None)
@@ -228,7 +228,7 @@ def _hook_qwen4_qsa(m) -> None:
                             if not _wr_v.is_contiguous():
                                 _wr_v = _wr_v.contiguous()
                         stream_ptr = int(torch.cuda.current_stream(dev).cuda_stream)
-                        err_w = _slib.p12_qsa_write_gpu_slots_cuda(
+                        err_w = _slib.p11b_qsa_write_gpu_slots_cuda(
                             _wr_k.data_ptr(),
                             _wr_v.data_ptr(),
                             self.kv_cache.data_ptr(),
@@ -242,7 +242,7 @@ def _hook_qwen4_qsa(m) -> None:
                             stream_ptr,
                         )
                         if err_w != 0:
-                            raise RuntimeError(f"p12_qsa_write_gpu_slots_cuda failed with CUDA error {err_w}")
+                            raise RuntimeError(f"p11b_qsa_write_gpu_slots_cuda failed with CUDA error {err_w}")
                         # 3. Close graphs[i], record minimal host bridge, open graphs[i+1].
                         _sc["cur"].capture_end()
                         _sc["graphs"].append(_sc["cur"])
@@ -410,9 +410,9 @@ def _hook_qwen4_qsa(m) -> None:
             and 0 < num_tokens <= 8
             and not dense
             and _slib is not None
-            and hasattr(_slib, "p12_qsa_decode_step_bt")
-            and hasattr(_slib, "p12_qsa_write_gpu_slots_cuda")
-            and hasattr(_slib, "p12_qsa_span_update_cuda")
+            and hasattr(_slib, "p11b_qsa_decode_step_bt")
+            and hasattr(_slib, "p11b_qsa_write_gpu_slots_cuda")
+            and hasattr(_slib, "p11b_qsa_span_update_cuda")
             and _bt_cpu is not None
             and _bt_cpu.shape[0] >= int(bt.shape[0])
             and _bt_cpu.shape[1] >= int(bt.shape[1])
@@ -484,7 +484,7 @@ def _hook_qwen4_qsa(m) -> None:
                 if not _wr_v.is_contiguous():
                     _wr_v = _wr_v.contiguous()
             stream_ptr = int(torch.cuda.current_stream(dev).cuda_stream)
-            err_w = _slib.p12_qsa_write_gpu_slots_cuda(
+            err_w = _slib.p11b_qsa_write_gpu_slots_cuda(
                 _wr_k.data_ptr(),
                 _wr_v.data_ptr(),
                 self.kv_cache.data_ptr(),
@@ -498,7 +498,7 @@ def _hook_qwen4_qsa(m) -> None:
                 stream_ptr,
             )
             if err_w != 0:
-                raise RuntimeError(f"p12_qsa_write_gpu_slots_cuda failed with CUDA error {err_w}")
+                raise RuntimeError(f"p11b_qsa_write_gpu_slots_cuda failed with CUDA error {err_w}")
             if _prof_on:
                 torch.cuda.synchronize()
                 _t2 = _tprof.perf_counter()

@@ -1,0 +1,209 @@
+//! Split-plane CPU ABI. The caller owns all buffers, as in csrc/p11b_cpu.c.
+//! The core operations have contracts. Pointer arithmetic is outside those proofs.
+
+use std::alloc::Heap;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+fn build_lut(bf16_ptr: *const u16, total: usize, out_lut: &mut [u8; 16], exp_to_code: &mut [u8; 256]) {
+    let mut hist = [0u64; 256];
+    let mut i: usize = 0;
+    while i < total {
+        let u = unsafe { *bf16_ptr.add(i) };
+        if (u & 0x7FFFu16) != 0 {
+            let e = ((u >> 7) & 0xFFu16) as usize;
+            hist[e] += 1;
+        }
+        i += 1;
+    }
+    hist[0] = 0;
+
+    let mut k: usize = 0;
+    while k < 256 {
+        exp_to_code[k] = 15u8;
+        k += 1;
+    }
+    let mut j: usize = 0;
+    while j < 16 {
+        out_lut[j] = 0u8;
+        j += 1;
+    }
+
+    let mut slot: usize = 0;
+    while slot < 15 {
+        let mut best_e: usize = 0;
+        let mut best_c: u64 = 0;
+        let mut e: usize = 1;
+        while e < 255 {
+            if hist[e] > best_c {
+                best_c = hist[e];
+                best_e = e;
+            }
+            e += 1;
+        }
+        if best_c == 0 {
+            break;
+        }
+        out_lut[slot] = best_e as u8;
+        exp_to_code[best_e] = slot as u8;
+        hist[best_e] = 0;
+        slot += 1;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn p11b_layout(w: *const u16, rows: i32, cols: i32, lut: *mut u8,
+                             rp: *mut i32, mp: *mut i32) -> i32 {
+    if rows <= 0 || cols <= 0 || (cols & 15) != 0 { return -1; }
+    let mut table = [0u8; 16];
+    let mut code = [15u8; 256];
+    let k = cols as usize;
+    build_lut(w, rows as usize * k, &mut table, &mut code);
+    let mut i = 0usize;
+    while i < 16 {
+        unsafe { *lut.add(i) = table[i]; }
+        i += 1;
+    }
+    let mut escapes = 0usize;
+    let mut masks = 0usize;
+    let mut r = 0usize;
+    unsafe { *rp = 0; *mp = 0; }
+    while r < rows as usize {
+        let mut j = 0usize;
+        let mut high = 0u8;
+        while j < k {
+            let b = unsafe { *w.add(r*k+j) };
+            let c = code[((b >> 7) & 255) as usize];
+            high |= c;
+            if c == 15 && (b & 32767) != 0 { escapes += 1; }
+            j += 1;
+            if (j & 15) == 0 {
+                if high >= 8 { masks += 1; }
+                high = 0;
+            }
+        }
+        if escapes > 2147483647 || masks > 2147483647 { return -1; }
+        r += 1;
+        unsafe { *rp.add(r) = escapes as i32; *mp.add(r) = masks as i32; }
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn p11b_pack(w: *const u16, rows: i32, cols: i32, mp: *const i32,
+                           sm: *mut u8, words: *mut u32, meta: *mut u32, masks: *mut u16,
+                           lut: *const u8, rp: *const i32, ec: *mut i32, ev: *mut u32) {
+    let mut code = [15u8; 256];
+    let mut i = 0usize;
+    while i < 15 {
+        let exp = unsafe { *lut.add(i) };
+        if exp != 0 { code[exp as usize] = i as u8; }
+        i += 1;
+    }
+    let k = cols as usize;
+    let tiles = (k+511)/512;
+    let pairs = (tiles+1)/2;
+    let mut r = 0usize;
+    while r < rows as usize {
+        let mut e = unsafe { *rp.add(r) } as usize;
+        let mut m = unsafe { *mp.add(r) } as usize;
+        let mut t = 0usize;
+        while t < tiles {
+            let mi = 2*(r*tiles+t);
+            unsafe { *meta.add(mi+1) = m as u32; }
+            let mut flags = 0u32;
+            let mut lane = 0usize;
+            while lane < 32 {
+                let col = t*512+lane*16;
+                let mut low = 0u64;
+                let mut high = 0u16;
+                let mut j = 0usize;
+                while j < 16 && col < k {
+                    let pos = r*k+col+j;
+                    let b = p11b::normalize_bf16(unsafe { *w.add(pos) });
+                    let c = code[((b >> 7) & 255) as usize];
+                    if c == 15 && b != 0 {
+                        unsafe { *ec.add(e) = (col+j) as i32; *ev.add(e) = (b as u32) << 16; }
+                        e += 1;
+                    }
+                    unsafe { *sm.add(pos) = if c == 15 { 0 } else { p11b::encode_sm(b) }; }
+                    low |= (p11b::code_low(c) as u64) << (3*j);
+                    high |= (p11b::code_high(c) as u16) << j;
+                    j += 1;
+                }
+                if high != 0 {
+                    flags |= 1u32 << lane;
+                    unsafe { *masks.add(m) = high; }
+                    m += 1;
+                }
+                let p = (r*pairs+t/2)*96+lane;
+                unsafe {
+                    if (t & 1) == 0 {
+                        *words.add(p) = (low & 4294967295) as u32;
+                        *words.add(p+32) = (low >> 32) as u32;
+                        *words.add(p+64) = 0;
+                    } else {
+                        *words.add(p+32) |= ((low & 65535) << 16) as u32;
+                        *words.add(p+64) = (low >> 16) as u32;
+                    }
+                }
+                lane += 1;
+            }
+            unsafe { *meta.add(mi) = flags; }
+            t += 1;
+        }
+        r += 1;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn p11b_unpack(sm: *const u8, words: *const u32, meta: *const u32,
+                             masks: *const u16, lut: *const u8, rp: *const i32,
+                             ec: *const i32, ev: *const u32, out: *mut u16, rows: i32, cols: i32) {
+    let k = cols as usize;
+    let tiles = (k+511)/512;
+    let pairs = (tiles+1)/2;
+    let mut r = 0usize;
+    while r < rows as usize {
+        let mut t = 0usize;
+        while t < tiles {
+            let mi = 2*(r*tiles+t);
+            let flags = unsafe { *meta.add(mi) };
+            let mut m = unsafe { *meta.add(mi+1) } as usize;
+            let mut lane = 0usize;
+            while lane < 32 && t*512+lane*16 < k {
+                let p = (r*pairs+t/2)*96+lane;
+                let mid = unsafe { *words.add(p+32) } as u64;
+                let low = unsafe {
+                    if (t & 1) == 0 {
+                        (*words.add(p) as u64) | ((mid & 65535) << 32)
+                    } else {
+                        (mid >> 16) | ((*words.add(p+64) as u64) << 16)
+                    }
+                };
+                let mut high = 0u16;
+                if (flags & (1u32 << lane)) != 0 {
+                    high = unsafe { *masks.add(m) };
+                    m += 1;
+                }
+                let mut j = 0usize;
+                while j < 16 {
+                    let pos = r*k+t*512+lane*16+j;
+                    let c = p11b::code_join(((low >> (3*j)) & 7) as u8, ((high >> j) & 1) as u8);
+                    unsafe { *out.add(pos) = p11b::decode_non_esc(*sm.add(pos), *lut.add(c as usize)); }
+                    j += 1;
+                }
+                lane += 1;
+            }
+            t += 1;
+        }
+        let mut e = unsafe { *rp.add(r) } as usize;
+        let end = unsafe { *rp.add(r+1) } as usize;
+        while e < end {
+            unsafe { *out.add(r*k+(*ec.add(e) as usize)) = (*ev.add(e) >> 16) as u16; }
+            e += 1;
+        }
+        r += 1;
+    }
+}

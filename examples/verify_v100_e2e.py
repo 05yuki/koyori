@@ -1,9 +1,9 @@
-"""End-to-end 4x V100 verification of Koyori transparent BF16 -> p12 MOD.
+"""End-to-end 4x V100 verification of Koyori transparent BF16 -> p11b MOD.
 
 Loads a full 27B-class BF16 Hugging Face model directly across multiple GPUs
 without requiring `accelerate`, runs a baseline BF16 forward + greedy generate,
-folds every eligible `nn.Linear` into lossless 12-bit `P12Linear` using native
-`libp12_cpu.so` (pack) and `libp12_v2.so` (CUDA GEMV + unpack), and verifies:
+folds every eligible `nn.Linear` into lossless `P11BLinear` using native
+`libp11b_cpu.so` (pack) and `libp11b.so` (CUDA GEMV + unpack), and verifies:
   1. Actual multi-GPU VRAM reduction (~25% on folded linear weights).
   2. Bit-exact BF16 weight reconstruction (0-bit diff across sampled layers).
   3. Logits agreement and greedy generation output parity vs BF16 baseline.
@@ -23,7 +23,7 @@ from safetensors.torch import load_file
 from transformers import AutoConfig, AutoModelForImageTextToText, AutoTokenizer
 
 import koyori
-from koyori import mod as p12_mod
+from koyori import mod as p11b_mod
 
 
 def _to_device(obj, dev: torch.device):
@@ -197,17 +197,17 @@ def run_eval(model, tokenizer, prompt: str, max_new_tokens: int, label: str):
 
 
 def fold_inplace_via_cpu(model: nn.Module, verify_every: int = 20):
-    """Pack each CUDA BF16 nn.Linear on CPU via libp12_cpu.so and move back to its GPU."""
+    """Pack each CUDA BF16 nn.Linear on CPU via libp11b_cpu.so and move back to its GPU."""
     t0 = time.perf_counter()
     folded = 0
     skipped = 0
     bf16_bytes = 0
-    p12_bytes = 0
+    p11b_bytes = 0
     verified = 0
     total_escapes = 0
 
     def _walk(parent: nn.Module, prefix: str) -> None:
-        nonlocal folded, skipped, bf16_bytes, p12_bytes, verified, total_escapes
+        nonlocal folded, skipped, bf16_bytes, p11b_bytes, verified, total_escapes
         for name, child in list(parent.named_children()):
             full_name = f"{prefix}.{name}" if prefix else name
             if full_name.startswith("model.visual"):
@@ -224,21 +224,9 @@ def fold_inplace_via_cpu(model: nn.Module, verify_every: int = 20):
                 if eligible:
                     dev = w.device
                     w_cpu = w.detach().to("cpu")
-                    bias_dev = child.bias.detach() if child.bias is not None else None
-                    sm, ex, lut, rowptr, ecol, eval_fp32 = koyori.pack_bf16(w_cpu)
-                    p12 = koyori.P12Linear(
-                        in_features=child.in_features,
-                        out_features=child.out_features,
-                        sm=sm.to(dev, non_blocking=True),
-                        ex=ex.to(dev, non_blocking=True),
-                        exp_lut=lut.to(dev, non_blocking=True),
-                        rowptr=rowptr.to(dev, non_blocking=True),
-                        ecol=ecol.to(dev, non_blocking=True),
-                        eval_fp32=eval_fp32.to(dev, non_blocking=True),
-                        bias=bias_dev,
-                    )
+                    p11b = koyori.P11BLinear.from_linear(child)
                     if folded % verify_every == 0:
-                        w_rec = p12.dequantize().cpu()
+                        w_rec = p11b.dequantize().cpu()
                         # Normalize -0.0 -> +0.0 on reference as specified by FORMAT.md
                         ref_i32 = w_cpu.view(torch.uint16).to(torch.int32)
                         ref_i32[ref_i32 == 0x8000] = 0
@@ -247,12 +235,12 @@ def fold_inplace_via_cpu(model: nn.Module, verify_every: int = 20):
                             f"bit-exact mismatch at {full_name}"
                         )
                         verified += 1
-                    setattr(parent, name, p12)
+                    setattr(parent, name, p11b)
                     del child, w_cpu
                     folded += 1
-                    bf16_bytes += p12.bf16_bytes()
-                    p12_bytes += p12.p12_bytes()
-                    total_escapes += int(p12.p12_ecol.numel())
+                    bf16_bytes += p11b.bf16_bytes()
+                    p11b_bytes += p11b.p11b_bytes()
+                    total_escapes += int(p11b.cols.numel())
                 else:
                     skipped += 1
             else:
@@ -261,13 +249,13 @@ def fold_inplace_via_cpu(model: nn.Module, verify_every: int = 20):
     _walk(model, "")
     torch.cuda.synchronize()
     dt = time.perf_counter() - t0
-    ratio = p12_bytes / max(1, bf16_bytes)
+    ratio = p11b_bytes / max(1, bf16_bytes)
     print(
         f"[fold] folded={folded} skipped={skipped} verified_bit_exact={verified} "
-        f"escapes={total_escapes}  weight={bf16_bytes/1e9:.2f}GB -> {p12_bytes/1e9:.2f}GB "
-        f"({ratio*100:.2f}%, saved {(bf16_bytes-p12_bytes)/1e9:.2f}GB) in {dt:.2f}s"
+        f"escapes={total_escapes}  weight={bf16_bytes/1e9:.2f}GB -> {p11b_bytes/1e9:.2f}GB "
+        f"({ratio*100:.2f}%, saved {(bf16_bytes-p11b_bytes)/1e9:.2f}GB) in {dt:.2f}s"
     )
-    return folded, bf16_bytes, p12_bytes, dt
+    return folded, bf16_bytes, p11b_bytes, dt
 
 
 def main() -> None:
@@ -279,7 +267,7 @@ def main() -> None:
     )
     ap.add_argument(
         "--prompt",
-        default="Explain in two concise sentences why lossless 12-bit BF16 exponent folding saves GPU memory.",
+        default="Explain in two concise sentences why lossless BF16 exponent folding saves GPU memory.",
     )
     ap.add_argument("--max-new-tokens", type=int, default=32)
     args = ap.parse_args()
@@ -287,7 +275,7 @@ def main() -> None:
     num_gpus = torch.cuda.device_count()
     assert num_gpus >= 4, f"Expected 4 GPUs, got {num_gpus}"
     print(f"[env] gpus={num_gpus} ({torch.cuda.get_device_name(0)})")
-    print(f"[env] libp12_cpu={p12_mod._try_cpu_lib() is not None} libp12_v2={p12_mod._try_cuda_lib() is not None}")
+    print(f"[env] libp11b_cpu={p11b_mod._cpu() is not None} libp11b={p11b_mod._cuda() is not None}")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model)
     model = load_4gpu_bf16(args.model, num_gpus)
@@ -297,19 +285,19 @@ def main() -> None:
     )
 
     fold_inplace_via_cpu(model)
-    vram_p12, _ = vram_report("p12 ", num_gpus)
-    logits_p12, ids_p12, text_p12, pf_p12, tps_p12 = run_eval(
-        model, tokenizer, args.prompt, args.max_new_tokens, "p12 "
+    vram_p11b, _ = vram_report("p11b ", num_gpus)
+    logits_p11b, ids_p11b, text_p11b, pf_p11b, tps_p11b = run_eval(
+        model, tokenizer, args.prompt, args.max_new_tokens, "p11b "
     )
 
-    diff = (logits_bf16 - logits_p12).abs()
-    cos = torch.nn.functional.cosine_similarity(logits_bf16, logits_p12, dim=0).item()
-    exact_tokens = ids_bf16 == ids_p12
+    diff = (logits_bf16 - logits_p11b).abs()
+    cos = torch.nn.functional.cosine_similarity(logits_bf16, logits_p11b, dim=0).item()
+    exact_tokens = ids_bf16 == ids_p11b
     print(
-        f"[compare] vram_saved={vram_bf16 - vram_p12:.2f} GiB "
-        f"({vram_bf16:.2f} -> {vram_p12:.2f} GiB)  "
+        f"[compare] vram_saved={vram_bf16 - vram_p11b:.2f} GiB "
+        f"({vram_bf16:.2f} -> {vram_p11b:.2f} GiB)  "
         f"logits_max_diff={diff.max().item():.6g}  logits_cos={cos:.8f}  "
-        f"greedy_tokens_exact_match={exact_tokens} ({sum(a==b for a,b in zip(ids_bf16, ids_p12))}/{len(ids_bf16)})"
+        f"greedy_tokens_exact_match={exact_tokens} ({sum(a==b for a,b in zip(ids_bf16, ids_p11b))}/{len(ids_bf16)})"
     )
     assert cos > 0.9999, f"cosine similarity too low: {cos}"
     print("V100_4GPU_E2E_PASS")

@@ -7,7 +7,7 @@ from Soseki's Kokoro, ~11.5K tokens) via OpenAI-compatible `/v1/completions`
 standard error and z-score.
 
 Usage:
-  python3 tools/repro/nll_eval.py score --url http://127.0.0.1:8000 --out p12_kv_on.json
+  python3 tools/repro/nll_eval.py score --url http://127.0.0.1:8000 --out p11b_kv_on.json
   python3 tools/repro/nll_eval.py compare ref.json cand.json
 """
 from __future__ import annotations

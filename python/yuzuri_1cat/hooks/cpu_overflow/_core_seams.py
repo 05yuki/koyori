@@ -3,13 +3,13 @@ import os
 
 from yuzuri_1cat import _seam
 from yuzuri_1cat.hooks.cpu_overflow._qsa_hot_cache import _load_qsa_span_lib
-from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
+from yuzuri_1cat.hooks.cpu_overflow._shm_p11b import (
     HOOK,
     _STATE,
     _AlignedShmRegion,
     _alloc_cpu_overflow,
     _compute_split_for_config,
-    _cpu_ovf_p12_enabled,
+    _cpu_ovf_p11b_enabled,
     _cpu_ovf_shm_enabled,
     _get_tp_kv_sharing_info,
     _host_avail_bytes,
@@ -17,7 +17,7 @@ from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
     _is_gpu_pinned_kv_tensor,
     _map_shared_shm,
     _current_overflow_bytes as _overflow_bytes,
-    _p12_ovf_tok_bytes,
+    _p11b_ovf_tok_bytes,
     _read_cpu_overflow_blocks,
     _recv_shm_fds,
     _send_shm_fds,
@@ -767,7 +767,7 @@ def _hook_attn_utils_v2(m) -> None:
             _STATE["cpu_raw"] = {}
             _STATE["unified_raw"] = {}
             _STATE["layer_n_gpu"] = {}
-            _STATE["cpu_p12_meta"] = {}
+            _STATE["cpu_p11b_meta"] = {}
             _STATE["shm_meta"] = {}
 
             _span_cache_on = os.environ.get("YUZURI_1CAT_QSA_SPAN_CACHE", "1") != "0"
@@ -801,14 +801,14 @@ def _hook_attn_utils_v2(m) -> None:
                             _layer_spec_info[_ln] = (_bs_l, _kvh * _hd, _dt)
             _slib_hp = _load_qsa_span_lib()
             _pin_ovf = _use_pinned_overflow(ob)
-            _p12_ok = _cpu_ovf_p12_enabled() and _slib_hp is not None and hasattr(_slib_hp, "p12_qsa_bridge_cuda_ext")
+            _p11b_ok = _cpu_ovf_p11b_enabled() and _slib_hp is not None and hasattr(_slib_hp, "p11b_qsa_bridge_cuda_ext")
             _tp_rank, _tp_size, _kv_rep, _pair_id, _is_leader, _cpu_grp, _src_rank = _get_tp_kv_sharing_info()
             _want_shm = (
                 _cpu_ovf_shm_enabled()
                 and _kv_rep > 1
                 and _cpu_grp is not None
                 and _slib_hp is not None
-                and hasattr(_slib_hp, "p12_shm_publish")
+                and hasattr(_slib_hp, "p11b_shm_publish")
             )
 
             _split_plans = []
@@ -839,22 +839,22 @@ def _hook_attn_utils_v2(m) -> None:
                             _bs0, _elem_dim, _dt0 = _layer_spec_info[_ln]
                             break
                 _tok_kv_raw = 2 * _elem_dim * 2 if _elem_dim > 0 else 0
-                _use_p12 = (
+                _use_p11b = (
                     _is_qsa_kv
-                    and _p12_ok
+                    and _p11b_ok
                     and _elem_dim > 0
                     and (_elem_dim % 16) == 0
                     and _dt0 in (torch.float16, torch.bfloat16)
                     and _tok_kv_raw > 0
                     and (per_blk % _tok_kv_raw) == 0
                 )
-                _p12_tok_b = _p12_ovf_tok_bytes(_elem_dim) if _use_p12 else 0
-                _toks_per_vllm_blk = (per_blk // _tok_kv_raw) if _use_p12 else 0
-                _actual_cpu_size = (n_cpu * 2 * _toks_per_vllm_blk * _p12_tok_b) if _use_p12 else cpu_size
+                _p11b_tok_b = _p11b_ovf_tok_bytes(_elem_dim) if _use_p11b else 0
+                _toks_per_vllm_blk = (per_blk // _tok_kv_raw) if _use_p11b else 0
+                _actual_cpu_size = (n_cpu * 2 * _toks_per_vllm_blk * _p11b_tok_b) if _use_p11b else cpu_size
                 _use_shm = _want_shm and _is_qsa_kv
                 if _use_shm:
                     _shm_pair_bytes += _actual_cpu_size + 64
-                _split_plans.append((kv_cache_tensor, per_blk, gpu_size, _actual_cpu_size, _is_qsa_kv, _bs0, _use_p12, _elem_dim, _p12_tok_b, _use_shm))
+                _split_plans.append((kv_cache_tensor, per_blk, gpu_size, _actual_cpu_size, _is_qsa_kv, _bs0, _use_p11b, _elem_dim, _p11b_tok_b, _use_shm))
 
             _n_pairs = max(1, _tp_size // max(1, _kv_rep))
             _shm_force = os.environ.get("YUZURI_1CAT_CPU_OVERFLOW_SHM", "auto").strip().lower() in ("1", "true", "yes", "force")
@@ -864,7 +864,7 @@ def _hook_attn_utils_v2(m) -> None:
                 _need_priv = _shm_pair_bytes * _tp_size
                 _host_avail = _host_avail_bytes()
                 # If kernel tmpfs lacks 2 MiB THP (shmem_enabled=never), prefer private MADV_HUGEPAGE
-                # whenever private p12 fits safely with >= 10 GiB headroom (e.g. 512K), and auto-switch
+                # whenever private p11b fits safely with >= 10 GiB headroom (e.g. 512K), and auto-switch
                 # to 2-rank /dev/shm when private allocation would pressure RAM (e.g. 640K-1M).
                 _priv_fits = (
                     (not _shm_force)
@@ -885,8 +885,8 @@ def _hook_attn_utils_v2(m) -> None:
             _shm_mmaps = {}
             _shm_use_aligned = (
                 _slib_hp is not None
-                and hasattr(_slib_hp, "p12_shm_mmap_aligned")
-                and hasattr(_slib_hp, "p12_shm_munmap")
+                and hasattr(_slib_hp, "p11b_shm_mmap_aligned")
+                and hasattr(_slib_hp, "p11b_shm_munmap")
             )
             if _want_shm and _shm_pair_bytes > 0:
                 import socket as _socket
@@ -990,10 +990,10 @@ def _hook_attn_utils_v2(m) -> None:
                     kv_cache_raw_tensors[layer_name] = gpu_t
 
             _phys_cpu_bytes = 0
-            _any_p12 = False
+            _any_p11b = False
             _any_shm = False
             _any_shm_2m = False
-            for _ti, (kv_cache_tensor, per_blk, gpu_size, _actual_cpu_size, _is_qsa_kv, _bs0, _use_p12, _elem_dim, _p12_tok_b, _use_shm) in enumerate(_split_plans):
+            for _ti, (kv_cache_tensor, per_blk, gpu_size, _actual_cpu_size, _is_qsa_kv, _bs0, _use_p11b, _elem_dim, _p11b_tok_b, _use_shm) in enumerate(_split_plans):
                 hot_vllm = 0
                 if _is_qsa_kv:
                     _max_hb = max(1, (10 << 20) // per_blk)
@@ -1011,8 +1011,8 @@ def _hook_attn_utils_v2(m) -> None:
                         _full_shm = _mm_obj.as_int8_tensor()
                     else:
                         _full_shm = torch.frombuffer(_mm_obj, dtype=torch.int8)
-                        if _slib_hp is not None and hasattr(_slib_hp, "p12_qsa_advise_hugepage"):
-                            _slib_hp.p12_qsa_advise_hugepage(_full_shm.data_ptr(), _actual_cpu_size + 64)
+                        if _slib_hp is not None and hasattr(_slib_hp, "p11b_qsa_advise_hugepage"):
+                            _slib_hp.p11b_qsa_advise_hugepage(_full_shm.data_ptr(), _actual_cpu_size + 64)
                     hdr_t = _full_shm[:64]
                     cpu_t = _full_shm[64 : 64 + _actual_cpu_size]
                     cpu_t._yuzuri_shm_owner = _mm_obj
@@ -1024,11 +1024,11 @@ def _hook_attn_utils_v2(m) -> None:
                         _phys_cpu_bytes += _actual_cpu_size
                 else:
                     cpu_t = _alloc_cpu_overflow(_actual_cpu_size, _pin_ovf)
-                    if not _pin_ovf and _slib_hp is not None and hasattr(_slib_hp, "p12_qsa_advise_hugepage"):
-                        _slib_hp.p12_qsa_advise_hugepage(cpu_t.data_ptr(), _actual_cpu_size)
+                    if not _pin_ovf and _slib_hp is not None and hasattr(_slib_hp, "p11b_qsa_advise_hugepage"):
+                        _slib_hp.p11b_qsa_advise_hugepage(cpu_t.data_ptr(), _actual_cpu_size)
                     _phys_cpu_bytes += _actual_cpu_size
-                if _use_p12:
-                    _any_p12 = True
+                if _use_p11b:
+                    _any_p11b = True
                 for layer_name in kv_cache_tensor.shared_by:
                     kv_cache_raw_tensors[layer_name] = gpu_t
                     _is_non_attn_ln = (
@@ -1041,16 +1041,16 @@ def _hook_attn_utils_v2(m) -> None:
                         _STATE["cpu_raw"][layer_name] = cpu_t
                         if backing is not None:
                             _STATE["unified_raw"][layer_name] = (backing, hot_vllm)
-                        if _use_p12:
-                            _STATE["cpu_p12_meta"][layer_name] = (_elem_dim, _p12_tok_b)
+                        if _use_p11b:
+                            _STATE["cpu_p11b_meta"][layer_name] = (_elem_dim, _p11b_tok_b)
                         if hdr_t is not None:
                             _STATE["shm_meta"][layer_name] = (hdr_t, 1 if _is_leader else 2)
 
             gpu_gib = (keep_gpu_bytes + sum(t.size // num_blocks * n_gpu for t in split_tensors)) / (1 << 30)
             cpu_gib = _phys_cpu_bytes / (1 << 30)
             _extra_tag = ""
-            if _any_p12:
-                _extra_tag += ", p12=1"
+            if _any_p11b:
+                _extra_tag += ", p11b=1"
             if _any_shm:
                 _a2m_s = ",2M" if _any_shm_2m else ""
                 _extra_tag += f", shm_rep={_kv_rep}({'leader' if _is_leader else 'follower'}{_a2m_s})"
@@ -1089,13 +1089,13 @@ def _hook_attn_utils_v2(m) -> None:
                 n_gpu_k = n_gpu * ratio
                 n_cpu_k = n_cpu * ratio
                 _STATE["n_gpu_kernel"] = max(_STATE.get("n_gpu_kernel", 0), n_gpu_k)
-                _p12_info = (_STATE.get("cpu_p12_meta") or {}).get(layer_name)
-                if _p12_info is not None and blk_dim == 0 and gpu_t.is_contiguous() and gpu_t.ndim >= 3:
-                    _p12_edim, _p12_tok_b = _p12_info
-                    cpu_view = cpu_raw.view(torch.uint8).view(n_cpu_k, 2, int(gpu_t.shape[2]), _p12_tok_b)
-                    gpu_t._yuzuri_cpu_p12 = True
-                    gpu_t._yuzuri_cpu_p12_elem_dim = _p12_edim
-                    gpu_t._yuzuri_cpu_p12_tok_bytes = _p12_tok_b
+                _p11b_info = (_STATE.get("cpu_p11b_meta") or {}).get(layer_name)
+                if _p11b_info is not None and blk_dim == 0 and gpu_t.is_contiguous() and gpu_t.ndim >= 3:
+                    _p11b_edim, _p11b_tok_b = _p11b_info
+                    cpu_view = cpu_raw.view(torch.uint8).view(n_cpu_k, 2, int(gpu_t.shape[2]), _p11b_tok_b)
+                    gpu_t._yuzuri_cpu_p11b = True
+                    gpu_t._yuzuri_cpu_p11b_elem_dim = _p11b_edim
+                    gpu_t._yuzuri_cpu_p11b_tok_bytes = _p11b_tok_b
                 else:
                     cpu_shape = list(gpu_t.shape)
                     cpu_shape[blk_dim] = n_cpu_k

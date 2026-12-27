@@ -2,7 +2,7 @@
 
 Backward-compatible facade over the modular ``yuzuri_1cat.hooks.cpu_overflow``
 subpackage:
-  - ``cpu_overflow._shm_p12``: shared state, p12 overflow codec, 2-rank memfd+PMD shm, block split
+  - ``cpu_overflow._shm_p11b``: shared state, p11b overflow codec, 2-rank memfd+PMD shm, block split
   - ``cpu_overflow._core_seams``: vLLM kv_cache_utils, block_pool, V1/V2 runner, Triton/FlashV100 hooks
   - ``cpu_overflow._qsa_hot_cache``: per-layer 4-token-span QSA GPU hot cache & C++ bridge loader
   - ``cpu_overflow._qsa_seam``: Seam 6 Qwen4Exp QSA sparse overflow attention hook
@@ -30,13 +30,13 @@ from yuzuri_1cat.hooks.cpu_overflow._qsa_hot_cache import (
     _load_qsa_span_lib,
 )
 from yuzuri_1cat.hooks.cpu_overflow._qsa_seam import _hook_qwen4_qsa
-from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
+from yuzuri_1cat.hooks.cpu_overflow._shm_p11b import (
     HOOK,
     _STATE,
     _AlignedShmRegion,
     _alloc_cpu_overflow,
     _compute_split_for_config,
-    _cpu_ovf_p12_enabled,
+    _cpu_ovf_p11b_enabled,
     _cpu_ovf_shm_enabled,
     _get_tp_kv_sharing_info,
     _host_avail_bytes,
@@ -44,7 +44,7 @@ from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
     _is_gpu_pinned_kv_tensor,
     _map_shared_shm,
     _overflow_bytes,
-    _p12_ovf_tok_bytes,
+    _p11b_ovf_tok_bytes,
     _read_cpu_overflow_blocks,
     _recv_shm_fds,
     _send_shm_fds,

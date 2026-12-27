@@ -49,7 +49,7 @@ class TestP11BRoundtrip(unittest.TestCase):
             self.assertEqual(got, expected, f"bit-exact mismatch for [{rows}, {cols}]")
             self.assertGreater(len(packed.ecol), 0)
 
-    def test_compression_ratio_below_p12(self):
+    def test_compression_ratio(self):
         rng = random.Random(99)
         rows, cols = 8, 4096
         data = [_float_to_bf16_u16(rng.gauss(0.0, 0.02)) for _ in range(rows * cols)]

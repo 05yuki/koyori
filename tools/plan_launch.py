@@ -221,7 +221,7 @@ def plan(
     mtp: int = 0,
     mtp_model: str | None = None,
     vision: bool = False,
-    p12: bool = True,
+    p11b: bool = True,
 ) -> dict:
     m = _inspect_model(Path(model_dir))
     gpus = _query_gpus()
@@ -231,17 +231,19 @@ def plan(
     free_gib = min(g[1] for g in gpus[:tp])
     host_tot_gib, host_avail_gib = _query_host_mem_gib()
 
-    p12_factor = 0.75 if p12 else 1.0
-    core_gpu = (m["cats"]["gpu_core"] * p12_factor) / tp
+    # Estimate with all high masks present. Exact mask and escape counts
+    # depend on the checkpoint contents and cannot be read from shapes.
+    p11b_factor = (1024 + 384 + 16 + 128) / (2 * 1024) if p11b else 1.0
+    core_gpu = (m["cats"]["gpu_core"] * p11b_factor) / tp
     embed_gpu = m["cats"]["embed"] / tp
     ext_mtp_gib = 0.0
     if mtp > 0 and mtp_model:
         mp = Path(mtp_model)
         if mp.is_dir():
             ext_mtp_gib = (_safetensors_total_bytes(mp) / (1 << 30)) / tp
-    mtp_gpu = ((m["cats"]["mtp"] * p12_factor) / tp if mtp > 0 else 0.0) + ext_mtp_gib
-    vis_gpu = (m["cats"]["visual"] * p12_factor) / tp if vision else 0.0
-    ple_host_gib = m["cats"]["ple"] * (p12_factor if p12 else 1.0)
+    mtp_gpu = ((m["cats"]["mtp"] * p11b_factor) / tp if mtp > 0 else 0.0) + ext_mtp_gib
+    vis_gpu = (m["cats"]["visual"] * p11b_factor) / tp if vision else 0.0
+    ple_host_gib = m["cats"]["ple"] * (p11b_factor if p11b else 1.0)
     base_overhead = 0.78
 
     q_heads_tp = max(1, (m["q_heads"] + tp - 1) // tp)
@@ -274,9 +276,9 @@ def plan(
     else:
         kv_pinned_gib = 0.0
 
-    # p12-KV compresses in-pool KV by ~22% on non-QSA models when overflow is not needed
-    can_p12_kv = p12 and (not m["has_qsa"]) and (max_head_dim in (128, 256, 512))
-    kv_main_eff_gib = kv_main_raw_gib * (0.78 if can_p12_kv else 1.0)
+    # p11b-KV compresses in-pool KV by ~22% on non-QSA models when overflow is not needed
+    can_p11b_kv = p11b and (not m["has_qsa"]) and (max_head_dim in (128, 256, 512))
+    kv_main_eff_gib = kv_main_raw_gib * ((max_head_dim + max_head_dim//2 + 16)/(2*max_head_dim) if can_p11b_kv else 1.0)
     kv_need_gib = max(kv_main_eff_gib * 1.15 + kv_pinned_gib, 0.42 if mtp == 0 else 0.52)
 
     # Desktop-safe host RAM limits from /proc/meminfo
@@ -304,12 +306,12 @@ def plan(
         mlp_act = (bt * inter_tp * 2 * 4) / (1 << 30) if not m["is_moe"] else (bt * m["hidden_size"] * 2 * 3) / (1 << 30)
         return 0.12 + 0.08 * h_scale * (bt / 1024.0) + mlp_act
 
-    # Outside-vLLM-pool VRAM: driver margin + lazy p12-KV escape rings + SM70 prefill scratch + MTP workspace.
+    # Outside-vLLM-pool VRAM: driver margin + lazy p11b-KV escape rings + SM70 prefill scratch + MTP workspace.
     # Everything here sits OUTSIDE vLLM gpu_memory_utilization slice, so util stays <= (free - outside) / tot.
     def outside_vram_gib(bt: int, w_gpu: float, ovf_gib: float) -> float:
         base_outside = 0.65
-        p12_kv_on = can_p12_kv and (ovf_gib <= 0.0)
-        if p12_kv_on:
+        p11b_kv_on = can_p11b_kv and (ovf_gib <= 0.0)
+        if p11b_kv_on:
             est_kv_pool = max(0.5, free_gib - w_gpu - 1.6)
             esc_gib = 0.035 * est_kv_pool + 0.008 * (m["full_layers"] + m["swa_layers"])
         else:
@@ -344,17 +346,19 @@ def plan(
     u_init = safe_util_for(bt_min, w_init, 0.0)
     gpu_kv_cap = max(0.25, u_init * tot_gib - w_init - base_overhead - kv_pinned_gib - act_peak_gib(bt_min))
     if kv_main_eff_gib > gpu_kv_cap:
-        # 2-tier GPU-first + CPU demand-paged overflow (raw FP16 KV; p12-KV off)
+        # 2-tier GPU-first + CPU demand-paged overflow (raw FP16 KV; p11b-KV off)
         kv_gpu_target = max(0.30, min(0.55, gpu_kv_cap))
         ovf_pad = 1.02 if (m["has_qsa"] and max_model_len >= 524288) else 1.08
         raw_ovf = max(0.5, (kv_main_raw_gib + kv_pinned_gib - kv_gpu_target) * ovf_pad)
         if host_avail_gib > 0:
-            # QSA CPU overflow packs KV into p12 (0.78125x) and shares replicated KV heads
+            # QSA CPU overflow packs KV into p11b and shares replicated KV heads
             # across TP ranks via anonymous /dev/shm (e.g. kv_rep=2 on Qwen4 TP=4 -> 0.391x RAM).
             if m["has_qsa"]:
                 kv_rep = (tp // m["global_kv_heads"]) if (m["global_kv_heads"] > 0 and tp > m["global_kv_heads"] and (tp % m["global_kv_heads"]) == 0) else 1
-                p12_ovf_ratio = 0.78125 if ((g_kv_heads_tp * m["global_head_dim"]) % 16 == 0) else 1.0
-                eff_host_ranks = (max(1, tp) / kv_rep) * p12_ovf_ratio
+                dim = g_kv_heads_tp * m["global_head_dim"]
+                slot = (dim + dim//2 + 16*((dim+511)//512) + 15) & ~15
+                p11b_ovf_ratio = slot / (2*dim) if dim and dim % 16 == 0 else 1.0
+                eff_host_ranks = (max(1, tp) / kv_rep) * p11b_ovf_ratio
             else:
                 eff_host_ranks = float(max(1, tp))
             host_ovf_cap = max(0.5, (mem_max_gib - ple_host_gib - 6.0) / eff_host_ranks)
@@ -424,8 +428,8 @@ def plan(
         "cudagraph_mode": cg_mode,
         "cudagraph_capture_sizes": capture_sizes,
         "vllm_v2_cudagraph_mem_mib": 64,
-        "p12_ple": m["has_ple"] and p12,
-        "p12_embed_uva": embed_uva,
+        "p11b_ple": m["has_ple"] and p11b,
+        "p11b_embed_uva": embed_uva,
         "on_demand_vision": on_demand_vision,
         "vmm_lend_mtp": vmm_lend_mtp,
         "cpu_overflow_gib": cpu_overflow_gib,
@@ -464,7 +468,7 @@ def main() -> None:
             "weights~{weights_gpu_gib} GiB, kv_need~{kv_need_gib} GiB (pinned~{kv_pinned_gib} GiB) -> "
             "util={gpu_memory_utilization}, bt={max_num_batched_tokens}, kb={gemm_attn_kb}, "
             "ovf={cpu_overflow_gib} GiB, graph={cudagraph_mode}{cudagraph_capture_sizes}, "
-            "embed_uva={p12_embed_uva}, vmm_mtp={vmm_lend_mtp}".format(tp=args.tp, **res)
+            "embed_uva={p11b_embed_uva}, vmm_mtp={vmm_lend_mtp}".format(tp=args.tp, **res)
         )
 
 

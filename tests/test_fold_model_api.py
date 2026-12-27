@@ -1,4 +1,4 @@
-"""Unit tests for the engine-agnostic PyTorch BF16 -> p12 transparent MOD API."""
+"""Unit tests for the engine-agnostic PyTorch BF16 -> p11b transparent MOD API."""
 from __future__ import annotations
 
 import unittest
@@ -29,21 +29,21 @@ class FoldModelApiTests(unittest.TestCase):
     def test_fold_model_transparent_parity_and_savings(self) -> None:
         torch.manual_seed(42)
         model = nn.Sequential(
-            nn.Linear(64, 128, dtype=torch.bfloat16),
+            nn.Linear(1024, 1024, dtype=torch.bfloat16),
             nn.SiLU(),
-            nn.Linear(128, 64, dtype=torch.bfloat16),
+            nn.Linear(1024, 1024, dtype=torch.bfloat16),
         ).eval()
-        x = torch.randn(4, 64, dtype=torch.bfloat16)
+        x = torch.randn(4, 1024, dtype=torch.bfloat16)
         with torch.no_grad():
             ref = model(x)
 
         summary = koyori.fold_model(model)
         self.assertEqual(summary.folded, 2)
         self.assertEqual(summary.skipped, 0)
-        self.assertLess(summary.p12_bytes, summary.bf16_bytes)
+        self.assertLess(summary.p11b_bytes, summary.bf16_bytes)
         self.assertLess(summary.compression_ratio, 0.80)
-        self.assertIsInstance(model[0], koyori.P12Linear)
-        self.assertIsInstance(model[2], koyori.P12Linear)
+        self.assertIsInstance(model[0], koyori.P11BLinear)
+        self.assertIsInstance(model[2], koyori.P11BLinear)
 
         with torch.no_grad():
             out = model(x)
@@ -62,29 +62,29 @@ class FoldModelApiTests(unittest.TestCase):
         summary = koyori.fold_model(net, exclude=("lm_head",))
         self.assertEqual(summary.folded, 1)
         self.assertEqual(summary.skipped, 2)
-        self.assertIsInstance(net.proj, koyori.P12Linear)
+        self.assertIsInstance(net.proj, koyori.P11BLinear)
         self.assertIsInstance(net.fp32_head, nn.Linear)
         self.assertIsInstance(net.lm_head, nn.Linear)
 
-    def test_p12_linear_dtype_cast_preserves_escape_fp32(self) -> None:
+    def test_p11b_linear_dtype_cast_preserves_escape_fp32(self) -> None:
         torch.manual_seed(7)
         lin = nn.Linear(64, 32, bias=False, dtype=torch.bfloat16)
         with torch.no_grad():
             lin.weight[0, :24] = (2.0 ** torch.arange(-12, 12, dtype=torch.float32)).to(torch.bfloat16)
             lin.weight[0, 0] = torch.tensor(1e20, dtype=torch.bfloat16)
             lin.weight[3, 17] = torch.tensor(-1e-20, dtype=torch.bfloat16)
-        p12 = koyori.P12Linear.from_linear(lin)
-        self.assertGreater(p12.p12_eval.numel(), 0)
-        ref = p12.dequantize().clone()
+        p11b = koyori.P11BLinear.from_linear(lin)
+        self.assertGreater(p11b.p11b_eval.numel(), 0)
+        ref = p11b.dequantize().clone()
 
         for cast in (lambda m: m.to(torch.bfloat16), lambda m: m.half(), lambda m: m.to(torch.float64)):
-            cast(p12)
-            self.assertEqual(p12.p12_eval.dtype, torch.float32)
-            self.assertTrue(torch.equal(p12.dequantize().view(torch.uint16), ref.view(torch.uint16)))
+            cast(p11b)
+            self.assertEqual(p11b.p11b_eval.dtype, torch.float32)
+            self.assertTrue(torch.equal(p11b.dequantize().view(torch.uint16), ref.view(torch.uint16)))
 
     def test_legacy_llm_fold12_import_alias(self) -> None:
         self.assertIs(llm_fold12.fold_model, koyori.fold_model)
-        self.assertIs(llm_fold12.P12Linear, koyori.P12Linear)
+        self.assertIs(llm_fold12.P11BLinear, koyori.P11BLinear)
 
 
 if __name__ == "__main__":

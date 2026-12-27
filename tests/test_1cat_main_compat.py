@@ -53,21 +53,21 @@ class Test1CatMainCompat(unittest.TestCase):
         )
         self.assertEqual(seen.get("k_scale_cache"), "ks"); self.assertEqual(seen.get("v_scale_cache"), "vs")
 
-    def test_p12_kv_esc_per_block_scales_with_block_size(self):
-        from yuzuri_1cat.hooks import p12_kv
+    def test_p11b_kv_esc_per_block_scales_with_block_size(self):
+        from yuzuri_1cat.hooks import p11b_kv
 
         with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("YUZURI_1CAT_P12_KV_ESC_PER_BLOCK", None)
+            os.environ.pop("YUZURI_1CAT_P11B_KV_ESC_PER_BLOCK", None)
             impl16 = types.SimpleNamespace()
-            *_, esc16 = p12_kv._ensure_layer_rings(impl16, torch.device("cpu"), 2, 1, block_size=16)
+            *_, esc16 = p11b_kv._ensure_layer_rings(impl16, torch.device("cpu"), 2, 1, block_size=16)
             self.assertEqual(esc16, 32)
             impl2048 = types.SimpleNamespace()
-            *_, esc2048 = p12_kv._ensure_layer_rings(impl2048, torch.device("cpu"), 2, 1, block_size=2048)
+            *_, esc2048 = p11b_kv._ensure_layer_rings(impl2048, torch.device("cpu"), 2, 1, block_size=2048)
             self.assertEqual(esc2048, 4096)
 
-        with mock.patch.dict(os.environ, {"YUZURI_1CAT_P12_KV_ESC_PER_BLOCK": "64"}):
+        with mock.patch.dict(os.environ, {"YUZURI_1CAT_P11B_KV_ESC_PER_BLOCK": "64"}):
             impl_ov = types.SimpleNamespace()
-            *_, esc_ov = p12_kv._ensure_layer_rings(impl_ov, torch.device("cpu"), 2, 1, block_size=2048)
+            *_, esc_ov = p11b_kv._ensure_layer_rings(impl_ov, torch.device("cpu"), 2, 1, block_size=2048)
             self.assertEqual(esc_ov, 64)
 
     def test_v2_overflow_keeps_indexer_on_gpu_and_records_layer_n_gpu(self):

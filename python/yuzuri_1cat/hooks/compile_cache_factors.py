@@ -3,7 +3,7 @@
 vLLM names its compile cache directory by a hash of its own environment variables, config and traced code
 (envs.compile_factors and friends). The package's hooks change what the compiled graphs do without changing any
 of those: artifacts compiled by a launch without the package (or with another set of its parts) were loaded by
-the next launch. Stock artifacts under p12_linear read the weights the hook had released
+the next launch. Stock artifacts under p11b_linear read the weights the hook had released
 ("The tensor has a non-zero number of elements, but its data is not allocated yet").
 
 The key gains the YUZURI_1CAT_* variables that choose the parts (not the library paths and the run directory) and
@@ -23,12 +23,12 @@ _features.register(
 )
 
 _NOT_A_CHOICE = ("_LIB", "_LIB_DIR", "_RUN_DIR")
-_ENV_PREFIXES = ("KOYORI", "YUZURI_1CAT", "LLM_FOLD12", "P12_", "G31_GEMM_ATTN")
+_ENV_PREFIXES = ("KOYORI", "YUZURI_1CAT", "LLM_FOLD12", "P11B_", "G31_GEMM_ATTN")
 _DIGEST = []
 
 
 def env_factors(environ) -> dict:
-    """The package/p12 environment variables that decide what the hooks do."""
+    """The package/p11b environment variables that decide what the hooks do."""
     return {k: v for k, v in sorted(environ.items())
             if k.startswith(_ENV_PREFIXES) and not k.endswith(_NOT_A_CHOICE)}
 

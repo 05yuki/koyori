@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Koyori p11b: 100% parallel bit-plane sub-12-bit lossless BF16 weight packer & reference unpacker.
+"""Koyori p11b: 100% parallel bit-plane split-plane lossless BF16 weight packer & reference unpacker.
 
 Zero serial dependency, zero SMEM, zero SHFL: separates 4-bit Top-15 exponent codes into
   - `ex3_w`: dense 3-bit low plane (32 elems = 3 x uint32_t = 12B, 100% 128B coalesced)

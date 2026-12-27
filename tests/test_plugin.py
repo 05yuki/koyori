@@ -45,10 +45,10 @@ class TestVllmPlugin(unittest.TestCase):
             self.assertFalse(os.environ)
 
     def test_public_prefix(self):
-        with mock.patch.dict(os.environ, {"KOYORI": "1", "KOYORI_P12_LINEAR": "0"}, clear=True):
+        with mock.patch.dict(os.environ, {"KOYORI": "1", "KOYORI_P11B_LINEAR": "0"}, clear=True):
             plugin.register()
             self.assertIsNotNone(_finder.FINDER)
-            self.assertEqual(os.environ["YUZURI_1CAT_P12_LINEAR"], "0")
+            self.assertEqual(os.environ["YUZURI_1CAT_P11B_LINEAR"], "0")
 
     def test_register_respects_explicit_opt_out(self):
         with mock.patch.dict(os.environ, {"YUZURI_1CAT": "0"}, clear=True):
@@ -57,11 +57,11 @@ class TestVllmPlugin(unittest.TestCase):
 
     def test_find_lib_prefers_env_var_override(self):
         with tempfile.TemporaryDirectory() as td:
-            fake = os.path.join(td, "libfake_p12.so")
+            fake = os.path.join(td, "libfake_p11b.so")
             Path(fake).write_bytes(b"")
-            with mock.patch.dict(os.environ, {"TEST_P12_FAKE_LIB": fake}, clear=False):
-                self.assertEqual(_libs.find_lib("nonexistent_xyz.so", ("TEST_P12_FAKE_LIB",)), fake)
-            self.assertIsNone(_libs.find_lib("nonexistent_xyz.so", ("TEST_P12_FAKE_LIB",)))
+            with mock.patch.dict(os.environ, {"TEST_P11B_FAKE_LIB": fake}, clear=False):
+                self.assertEqual(_libs.find_lib("nonexistent_xyz.so", ("TEST_P11B_FAKE_LIB",)), fake)
+            self.assertIsNone(_libs.find_lib("nonexistent_xyz.so", ("TEST_P11B_FAKE_LIB",)))
 
 
 if __name__ == "__main__":

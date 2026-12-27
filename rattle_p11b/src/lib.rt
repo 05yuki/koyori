@@ -1,0 +1,51 @@
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? as item_at };
+
+#[total]
+pub fn normalize_bf16(u: u16) -> u16
+    ensures { result ≡ specs.normalize_bf16 u }
+{
+    if (u & 0x7FFF) == 0 {
+        0
+    } else {
+        u
+    }
+}
+
+#[total]
+pub fn encode_sm(u: u16) -> u8
+    ensures { result ≡ specs.encode_sm u }
+{
+    (((u >> 15) << 7) | (u & 0x7F)) as u8
+}
+
+#[total]
+pub fn decode_non_esc(sm: u8, exp: u8) -> u16
+    ensures { result ≡ specs.decode_p11b_non_esc sm exp }
+{
+    (((sm as u16) & 0x80) << 8) | ((exp as u16) << 7) | ((sm as u16) & 0x7F)
+}
+
+#[total]
+pub fn code_low(c: u8) -> u8
+    ensures { result ≡ specs.code_low c }
+{
+    c & 7
+}
+
+#[total]
+pub fn code_high(c: u8) -> u8
+    ensures { result ≡ specs.code_high c }
+{
+    c >> 3
+}
+
+#[total]
+pub fn code_join(lo: u8, hi: u8) -> u8
+    requires { lo < 8 }
+    requires { hi < 2 }
+    ensures { result ≡ specs.code_join lo hi }
+{
+    lo | (hi << 3)
+}

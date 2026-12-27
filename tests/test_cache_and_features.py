@@ -1,4 +1,4 @@
-"""CPU-only regression tests for p12 cache validation, _features.note(), and Vulkan 2D dispatch."""
+"""CPU-only regression tests for p11b cache validation, _features.note(), and Vulkan 2D dispatch."""
 from __future__ import annotations
 
 import json
@@ -9,23 +9,23 @@ import tempfile
 import unittest
 from unittest import mock
 
-from yuzuri_1cat import _features, _p12_cache
-from yuzuri_1cat.hooks import p12_cache_skip
+from yuzuri_1cat import _features, _p11b_cache
+from yuzuri_1cat.hooks import p11b_cache_skip
 
 
-class P12CacheValidationTests(unittest.TestCase):
+class P11BCacheValidationTests(unittest.TestCase):
     def test_empty_or_unpaired_bin_files_do_not_trigger_cache_skip(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             # 80 empty .bin files with no .json manifests must NOT pass validation
             for i in range(40):
-                (d / f"moe_r0_L{i}_w13.bin").write_bytes(b"")
-                (d / f"moe_r0_L{i}_w2.bin").write_bytes(b"")
+                (d / f"moe_b3_r0_L{i}_w13.bin").write_bytes(b"")
+                (d / f"moe_b3_r0_L{i}_w2.bin").write_bytes(b"")
             for i in range(4):
-                (d / f"ple_shard{i}.bin").write_bytes(b"")
+                (d / f"ple_b3_shard{i}.bin").write_bytes(b"")
 
-            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P12_CACHE_DIR": td}):
-                has_ple, has_moe = p12_cache_skip._rank_has_full_cache()
+            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P11B_CACHE_DIR": td}):
+                has_ple, has_moe = p11b_cache_skip._rank_has_full_cache()
             self.assertFalse(has_ple)
             self.assertFalse(has_moe)
 
@@ -34,13 +34,13 @@ class P12CacheValidationTests(unittest.TestCase):
             d = Path(td)
             payload = b"\x01\x02\x03\x04"
             for i in range(4):
-                bin_p = d / f"ple_shard{i}.bin"
-                meta_p = d / f"ple_shard{i}.json"
+                bin_p = d / f"ple_b3_shard{i}.bin"
+                meta_p = d / f"ple_b3_shard{i}.json"
                 bin_p.write_bytes(payload)
                 meta_p.write_text(
                     json.dumps(
                         {
-                            "version": _p12_cache.FORMAT_VERSION,
+                            "version": _p11b_cache.FORMAT_VERSION,
                             "model_id": "model-A",
                             "total_bytes": len(payload),
                             "meta": {},
@@ -52,12 +52,12 @@ class P12CacheValidationTests(unittest.TestCase):
                     encoding="utf-8",
                 )
 
-            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P12_CACHE_DIR": td, "YUZURI_1CAT_MODEL_ID": "model-A"}):
-                has_ple, _ = p12_cache_skip._rank_has_full_cache()
+            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P11B_CACHE_DIR": td, "YUZURI_1CAT_MODEL_ID": "model-A"}):
+                has_ple, _ = p11b_cache_skip._rank_has_full_cache()
             self.assertTrue(has_ple)
 
-            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P12_CACHE_DIR": td, "YUZURI_1CAT_MODEL_ID": "model-B"}):
-                has_ple_mismatch, _ = p12_cache_skip._rank_has_full_cache()
+            with mock.patch.dict(os.environ, {"YUZURI_1CAT_P11B_CACHE_DIR": td, "YUZURI_1CAT_MODEL_ID": "model-B"}):
+                has_ple_mismatch, _ = p11b_cache_skip._rank_has_full_cache()
             self.assertFalse(has_ple_mismatch)
 
 
@@ -86,14 +86,14 @@ class VulkanDispatch2DTests(unittest.TestCase):
         if stubbed_wgpu:
             sys.modules["wgpu"] = types.ModuleType("wgpu")
         try:
-            p = Path(__file__).resolve().parents[1] / "vulkan" / "p12_vulkan.py"
-            spec = importlib.util.spec_from_file_location("p12_vulkan_dispatch_test", p)
+            p = Path(__file__).resolve().parents[1] / "vulkan" / "p11b_vulkan.py"
+            spec = importlib.util.spec_from_file_location("p11b_vulkan_dispatch_test", p)
             assert spec and spec.loader
             mod = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = mod
             spec.loader.exec_module(mod)
         finally:
-            sys.modules.pop("p12_vulkan_dispatch_test", None)
+            sys.modules.pop("p11b_vulkan_dispatch_test", None)
             if stubbed_wgpu:
                 sys.modules.pop("wgpu", None)
 

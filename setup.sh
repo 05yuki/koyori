@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build all CUDA kernels (libp12_v2.so, libp12_moe.so, libp12_kv.so, libp12_ple.so, libsm70_fp8_decode.so)
+# Build all CUDA kernels (libp11b_v2.so, libp11b_moe.so, libp11b_kv.so, libp11b_ple.so, libsm70_fp8_decode.so)
 # and run the full CPU + GPU bit-exact test suite.
 set -euo pipefail
 
@@ -21,37 +21,35 @@ if [[ -n "$NVCC" ]]; then
 
   echo "Building CUDA kernels for ${CUDA_ARCH} with ${NVCC}..."
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
-    "$ROOT/csrc/p12_v2.cu" -o "$ROOT/csrc/libp12_v2.so"
+    "$ROOT/csrc/p11b_v2.cu" -o "$ROOT/csrc/libp11b_v2.so"
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
-    "$ROOT/csrc/p12_moe.cu" -o "$ROOT/csrc/libp12_moe.so"
+    "$ROOT/csrc/p11b_moe.cu" -o "$ROOT/csrc/libp11b_moe.so"
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
-    "$ROOT/csrc/p12_kv.cu" -o "$ROOT/csrc/libp12_kv.so"
+    "$ROOT/csrc/p11b_kv.cu" -o "$ROOT/csrc/libp11b_kv.so"
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler "-fPIC -fopenmp" \
-    "$ROOT/csrc/p12_ple.cu" -o "$ROOT/csrc/libp12_ple.so"
+    "$ROOT/csrc/p11b_ple.cu" -o "$ROOT/csrc/libp11b_ple.so"
   "$NVCC" -O3 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
     "$ROOT/csrc/sm70_fp8_decode.cu" -o "$ROOT/csrc/libsm70_fp8_decode.so"
   "$NVCC" -O3 -std=c++17 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
-    "$ROOT/csrc/p12h.cu" -o "$ROOT/csrc/libp12h.so"
+    "$ROOT/csrc/p11b_lora.cu" -o "$ROOT/csrc/libp11b_lora.so"
   "$NVCC" -O3 -std=c++17 -arch="${CUDA_ARCH}" --shared --cudart shared -Xcompiler -fPIC \
     "$ROOT/csrc/p11b.cu" -o "$ROOT/csrc/libp11b.so"
 else
-  echo "NOTE: nvcc not found; skipping CUDA kernels and building CPU packer (libp12_cpu.so) only." >&2
+  echo "NOTE: nvcc not found; skipping CUDA kernels and building CPU packer (libp11b_cpu.so) only." >&2
 fi
 
 if ! "${CC_BIN:-cc}" -O3 -march=native -fopenmp -shared -fPIC \
-    "$ROOT/csrc/p12_cpu.c" -o "$ROOT/csrc/libp12_cpu.so" 2>/dev/null; then
-  echo "NOTE: OpenMP build failed (e.g. Apple clang); building scalar libp12_cpu.so without -fopenmp." >&2
-  "${CC_BIN:-cc}" -O3 -shared -fPIC \
-    "$ROOT/csrc/p12_cpu.c" -o "$ROOT/csrc/libp12_cpu.so"
+    "$ROOT/csrc/p11b_cpu.c" -o "$ROOT/csrc/libp11b_cpu.so" 2>/dev/null; then
+  "${CC_BIN:-cc}" -O3 -shared -fPIC "$ROOT/csrc/p11b_cpu.c" -o "$ROOT/csrc/libp11b_cpu.so"
 fi
 
 mkdir -p "$ROOT/python/yuzuri_1cat/_libs"
-BUILT_LIBS=("$ROOT/csrc/libp12_cpu.so")
+BUILT_LIBS=("$ROOT/csrc/libp11b_cpu.so")
 if [[ -n "$NVCC" ]]; then
   BUILT_LIBS+=(
-    "$ROOT/csrc/libp12_v2.so" "$ROOT/csrc/libp12_moe.so"
-    "$ROOT/csrc/libp12_kv.so" "$ROOT/csrc/libp12_ple.so"
-    "$ROOT/csrc/libsm70_fp8_decode.so" "$ROOT/csrc/libp12h.so" "$ROOT/csrc/libp11b.so"
+    "$ROOT/csrc/libp11b_v2.so" "$ROOT/csrc/libp11b_moe.so"
+    "$ROOT/csrc/libp11b_kv.so" "$ROOT/csrc/libp11b_ple.so"
+    "$ROOT/csrc/libsm70_fp8_decode.so" "$ROOT/csrc/libp11b_lora.so" "$ROOT/csrc/libp11b.so"
   )
 fi
 echo "Built:"

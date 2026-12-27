@@ -16,7 +16,7 @@ jobs:
           python-version: "3.12"
       - name: Check undefined Python names
         run: |
-          python -m pip install ruff
+          python -m pip install ruff numpy
           ruff check --select F821 python vulkan tests
       - name: Install CPU PyTorch & plugin (editable)
         run: |
@@ -31,7 +31,7 @@ jobs:
           print("Verified vllm.general_plugins:", eps)
           '
       - name: Run CPU unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: bash setup.sh
       - name: Check shell script syntax
         run: bash -n setup.sh && bash -n serve.sh
 
@@ -46,15 +46,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq cuda-nvcc-12-8 cuda-cudart-dev-12-8
           echo "/usr/local/cuda-12.8/bin" >> "$GITHUB_PATH"
-      - name: Compile all 5 CUDA kernels across sm_70..sm_120
+      - name: Compile all CUDA kernels across sm_70..sm_120
         run: |
           set -euo pipefail
           for arch in sm_70 sm_75 sm_80 sm_89 sm_90 sm_120; do
             echo "=== Compiling for ${arch} ==="
-            for src in csrc/p12_v2.cu csrc/p12_moe.cu csrc/p12_kv.cu csrc/p12_lora.cu csrc/sm70_fp8_decode.cu; do
-              nvcc -O3 -arch="${arch}" --shared -Xcompiler -fPIC "$src" -o "/tmp/$(basename "$src" .cu)_${arch}.so"
+            for src in csrc/p11b_v2.cu csrc/p11b_moe.cu csrc/p11b_kv.cu csrc/p11b_lora.cu csrc/p11b.cu csrc/sm70_fp8_decode.cu; do
+              nvcc -std=c++17 -O3 -arch="${arch}" --shared -Xcompiler -fPIC "$src" -o "/tmp/$(basename "$src" .cu)_${arch}.so"
             done
-            nvcc -O3 -arch="${arch}" --shared -Xcompiler "-fPIC -fopenmp" csrc/p12_ple.cu -o "/tmp/p12_ple_${arch}.so"
+            nvcc -std=c++17 -O3 -arch="${arch}" --shared -Xcompiler "-fPIC -fopenmp" csrc/p11b_ple.cu -o "/tmp/p11b_ple_${arch}.so"
           done
 
   test-vulkan-cpu:
@@ -75,4 +75,4 @@ jobs:
           test -f "${icds[0]}"
           export VK_ICD_FILENAMES="${icds[0]}"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          python -m unittest discover -s tests -p test_p12_vulkan.py -v
+          python -m unittest discover -s tests -p test_p11b_vulkan.py -v

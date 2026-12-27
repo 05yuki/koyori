@@ -3,7 +3,7 @@ import os
 
 from yuzuri_1cat import _seam
 from yuzuri_1cat.hooks.cpu_overflow._qsa_hot_cache import _QsaSpanHotCache, _QSA_STAGE_CACHE, _QSA_PROF, _QSA_SPAN_CACHE, _load_qsa_span_lib
-from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
+from yuzuri_1cat.hooks.cpu_overflow._shm_p11b import (
     _STATE,
     _is_cuda_capturing,
     _current_overflow_bytes as _overflow_bytes,

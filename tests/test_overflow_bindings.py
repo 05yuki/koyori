@@ -5,9 +5,9 @@ from unittest.mock import Mock, patch
 import torch
 
 from yuzuri_1cat.hooks.cpu_overflow import _qsa_hot_cache as cache
-from yuzuri_1cat.hooks.cpu_overflow import _shm_p12 as shm
+from yuzuri_1cat.hooks.cpu_overflow import _shm_p11b as shm
 from yuzuri_1cat.hooks.cpu_overflow import _v2_graphs as graphs
-from yuzuri_1cat.hooks.p12_linear import pack_gpu
+from yuzuri_1cat.hooks.p11b_linear import pack_gpu
 
 
 class TestBindings(unittest.TestCase):
@@ -19,8 +19,8 @@ class TestBindings(unittest.TestCase):
                         _yuzuri_shm_seq=torch.tensor([6]))
                 shm._sync_shm_write_py(kv)
                 self.assertEqual(kv._yuzuri_shm_seq.item(), 7)
-        lib.p12_shm_publish.assert_called_once_with(123, 7)
-        lib.p12_shm_wait.assert_called_once_with(123, 7)
+        lib.p11b_shm_publish.assert_called_once_with(123, 7)
+        lib.p11b_shm_wait.assert_called_once_with(123, 7)
 
     def test_graph_stage_reuse(self):
         kv = torch.empty(1, 2, 16, 1, 8)
@@ -49,4 +49,7 @@ class TestBindings(unittest.TestCase):
             self.assertEqual(packed["rowptr"].tolist(), [0, 0, 1])
             self.assertEqual(packed["ecol"].tolist(), [14])
             self.assertEqual(packed["ev"].item(), w[1, 14].item())
-            self.assertEqual(packed["ex"][1, -1].item(), 255)
+            arena = packed["ex"]
+            self.assertEqual(arena[:8].view(torch.int64).item(), 408)
+            self.assertEqual(arena[408:].view(torch.int16)[-1].item() & 0xC000, 0xC000)
+            self.assertEqual(arena[140:144].view(torch.int32).item() & 0xFC00, 0xFC00)

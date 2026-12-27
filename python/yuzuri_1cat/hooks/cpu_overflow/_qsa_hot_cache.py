@@ -1,11 +1,11 @@
 """Per-layer 4-token-span QSA GPU hot cache and C++ CUDA bridge loader."""
 import os
 
-from yuzuri_1cat.hooks.cpu_overflow._shm_p12 import (
+from yuzuri_1cat.hooks.cpu_overflow._shm_p11b import (
     _STATE,
-    _cpu_ovf_p12_enabled,
+    _cpu_ovf_p11b_enabled,
     _overflow_bytes,
-    _p12_ovf_tok_bytes,
+    _p11b_ovf_tok_bytes,
     _read_cpu_overflow_blocks,
     _stage_cpu_overflow_blocks_to_gpu,
     _sync_shm_write_py,
@@ -32,36 +32,36 @@ def _load_qsa_span_lib():
     try:
         import ctypes
         from yuzuri_1cat import _libs
-        path = _libs.find_lib("libp12_kv.so", ("YUZURI_1CAT_P12_KV_LIB",))
+        path = _libs.find_lib("libp11b_kv.so", ("YUZURI_1CAT_P11B_KV_LIB",))
         if not path:
             return None
         lib = ctypes.CDLL(path)
-        if not hasattr(lib, "p12_qsa_span_cache_step"):
+        if not hasattr(lib, "p11b_qsa_span_cache_step"):
             return None
         c_vp = ctypes.c_void_p
         c_i = ctypes.c_int
         c_u32 = ctypes.c_uint32
         c_sz = ctypes.c_size_t
-        lib.p12_qsa_span_invalidate.argtypes = [c_vp, c_i, c_i, c_i, c_vp, c_vp]
-        lib.p12_qsa_span_invalidate.restype = None
-        lib.p12_qsa_span_cache_step.argtypes = [
+        lib.p11b_qsa_span_invalidate.argtypes = [c_vp, c_i, c_i, c_i, c_vp, c_vp]
+        lib.p11b_qsa_span_invalidate.restype = None
+        lib.p11b_qsa_span_cache_step.argtypes = [
             c_vp, c_vp, c_i, c_i, c_i, c_i, c_i, c_i,
             c_vp, c_vp, c_vp, c_u32, c_vp,
             c_vp, c_sz, c_sz, c_sz,
             c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp,
         ]
-        lib.p12_qsa_span_cache_step.restype = c_i
-        lib.p12_qsa_span_scatter_cuda.argtypes = [
+        lib.p11b_qsa_span_cache_step.restype = c_i
+        lib.p11b_qsa_span_scatter_cuda.argtypes = [
             c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_sz, c_sz, c_sz, c_vp,
         ]
-        lib.p12_qsa_span_scatter_cuda.restype = c_i
-        lib.p12_qsa_span_copy_gpu_cuda.argtypes = [
+        lib.p11b_qsa_span_scatter_cuda.restype = c_i
+        lib.p11b_qsa_span_copy_gpu_cuda.argtypes = [
             c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_sz, c_sz, c_sz, c_vp,
         ]
-        lib.p12_qsa_span_copy_gpu_cuda.restype = c_i
+        lib.p11b_qsa_span_copy_gpu_cuda.restype = c_i
         c_i64 = ctypes.c_int64
-        if hasattr(lib, "p12_qsa_decode_step_bt"):
-            lib.p12_qsa_decode_step_bt.argtypes = [
+        if hasattr(lib, "p11b_qsa_decode_step_bt"):
+            lib.p11b_qsa_decode_step_bt.argtypes = [
                 c_vp, c_vp, c_vp, c_i,
                 c_vp, c_i, c_i,
                 c_vp, c_i, c_i, c_i, c_vp,
@@ -70,28 +70,28 @@ def _load_qsa_span_lib():
                 c_vp, c_sz, c_sz, c_sz, c_sz,
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp,
             ]
-            lib.p12_qsa_decode_step_bt.restype = c_i
-        if hasattr(lib, "p12_qsa_write_gpu_slots_cuda"):
-            lib.p12_qsa_write_gpu_slots_cuda.argtypes = [
+            lib.p11b_qsa_decode_step_bt.restype = c_i
+        if hasattr(lib, "p11b_qsa_write_gpu_slots_cuda"):
+            lib.p11b_qsa_write_gpu_slots_cuda.argtypes = [
                 c_vp, c_vp, c_vp, c_vp, c_i, c_i64, c_i, c_sz, c_sz, c_sz, c_vp,
             ]
-            lib.p12_qsa_write_gpu_slots_cuda.restype = c_i
-        if hasattr(lib, "p12_qsa_span_update_cuda"):
-            lib.p12_qsa_span_update_cuda.argtypes = [
+            lib.p11b_qsa_write_gpu_slots_cuda.restype = c_i
+        if hasattr(lib, "p11b_qsa_span_update_cuda"):
+            lib.p11b_qsa_span_update_cuda.argtypes = [
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_i, c_sz, c_sz, c_sz, c_vp,
             ]
-            lib.p12_qsa_span_update_cuda.restype = c_i
-        if hasattr(lib, "p12_qsa_span_cache_step_direct"):
-            lib.p12_qsa_span_cache_step_direct.argtypes = lib.p12_qsa_span_cache_step.argtypes
-            lib.p12_qsa_span_cache_step_direct.restype = c_i
-        if hasattr(lib, "p12_qsa_decode_step_bt_direct"):
-            lib.p12_qsa_decode_step_bt_direct.argtypes = lib.p12_qsa_decode_step_bt.argtypes
-            lib.p12_qsa_decode_step_bt_direct.restype = c_i
-        if hasattr(lib, "p12_qsa_advise_hugepage"):
-            lib.p12_qsa_advise_hugepage.argtypes = [c_vp, c_sz]
-            lib.p12_qsa_advise_hugepage.restype = None
-        if hasattr(lib, "p12_qsa_bridge_cuda"):
-            lib.p12_qsa_bridge_cuda.argtypes = [
+            lib.p11b_qsa_span_update_cuda.restype = c_i
+        if hasattr(lib, "p11b_qsa_span_cache_step_direct"):
+            lib.p11b_qsa_span_cache_step_direct.argtypes = lib.p11b_qsa_span_cache_step.argtypes
+            lib.p11b_qsa_span_cache_step_direct.restype = c_i
+        if hasattr(lib, "p11b_qsa_decode_step_bt_direct"):
+            lib.p11b_qsa_decode_step_bt_direct.argtypes = lib.p11b_qsa_decode_step_bt.argtypes
+            lib.p11b_qsa_decode_step_bt_direct.restype = c_i
+        if hasattr(lib, "p11b_qsa_advise_hugepage"):
+            lib.p11b_qsa_advise_hugepage.argtypes = [c_vp, c_sz]
+            lib.p11b_qsa_advise_hugepage.restype = None
+        if hasattr(lib, "p11b_qsa_bridge_cuda"):
+            lib.p11b_qsa_bridge_cuda.argtypes = [
                 c_vp, c_vp, c_vp, c_i,
                 c_vp, c_i, c_i, c_vp,
                 c_vp, c_i, c_i, c_i,
@@ -104,54 +104,54 @@ def _load_qsa_span_lib():
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_vp,
                 c_vp,
             ]
-            lib.p12_qsa_bridge_cuda.restype = c_i
-        if hasattr(lib, "p12_qsa_bridge_cuda_direct"):
-            lib.p12_qsa_bridge_cuda_direct.argtypes = lib.p12_qsa_bridge_cuda.argtypes
-            lib.p12_qsa_bridge_cuda_direct.restype = c_i
+            lib.p11b_qsa_bridge_cuda.restype = c_i
+        if hasattr(lib, "p11b_qsa_bridge_cuda_direct"):
+            lib.p11b_qsa_bridge_cuda_direct.argtypes = lib.p11b_qsa_bridge_cuda.argtypes
+            lib.p11b_qsa_bridge_cuda_direct.restype = c_i
         c_u64 = ctypes.c_uint64
-        if hasattr(lib, "p12_shm_publish"):
-            lib.p12_shm_publish.argtypes = [c_vp, c_u64]
-            lib.p12_shm_publish.restype = None
-        if hasattr(lib, "p12_shm_wait"):
-            lib.p12_shm_wait.argtypes = [c_vp, c_u64]
-            lib.p12_shm_wait.restype = None
-        if hasattr(lib, "p12_shm_mmap_aligned"):
-            lib.p12_shm_mmap_aligned.argtypes = [c_i, c_sz, c_i]
-            lib.p12_shm_mmap_aligned.restype = c_vp
-        if hasattr(lib, "p12_shm_munmap"):
-            lib.p12_shm_munmap.argtypes = [c_vp, c_sz]
-            lib.p12_shm_munmap.restype = None
-        if hasattr(lib, "p12_ovf_pack_slots_cpu"):
-            lib.p12_ovf_pack_slots_cpu.argtypes = [
+        if hasattr(lib, "p11b_shm_publish"):
+            lib.p11b_shm_publish.argtypes = [c_vp, c_u64]
+            lib.p11b_shm_publish.restype = None
+        if hasattr(lib, "p11b_shm_wait"):
+            lib.p11b_shm_wait.argtypes = [c_vp, c_u64]
+            lib.p11b_shm_wait.restype = None
+        if hasattr(lib, "p11b_shm_mmap_aligned"):
+            lib.p11b_shm_mmap_aligned.argtypes = [c_i, c_sz, c_i]
+            lib.p11b_shm_mmap_aligned.restype = c_vp
+        if hasattr(lib, "p11b_shm_munmap"):
+            lib.p11b_shm_munmap.argtypes = [c_vp, c_sz]
+            lib.p11b_shm_munmap.restype = None
+        if hasattr(lib, "p11b_ovf_pack_slots_cpu"):
+            lib.p11b_ovf_pack_slots_cpu.argtypes = [
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_i, c_i, c_i,
             ]
-            lib.p12_ovf_pack_slots_cpu.restype = None
-        if hasattr(lib, "p12_ovf_unpack_blocks_cpu"):
-            lib.p12_ovf_unpack_blocks_cpu.argtypes = [
+            lib.p11b_ovf_pack_slots_cpu.restype = c_i
+        if hasattr(lib, "p11b_ovf_unpack_blocks_cpu"):
+            lib.p11b_ovf_unpack_blocks_cpu.argtypes = [
                 c_vp, c_vp, c_vp, c_i, c_i, c_i, c_i, c_i,
             ]
-            lib.p12_ovf_unpack_blocks_cpu.restype = None
-        if hasattr(lib, "p12_ovf_gather_blocks_cpu"):
-            lib.p12_ovf_gather_blocks_cpu.argtypes = [c_vp, c_vp, c_vp, c_i, c_sz]
-            lib.p12_ovf_gather_blocks_cpu.restype = None
-        if hasattr(lib, "p12_ovf_scatter_packed_cpu"):
-            lib.p12_ovf_scatter_packed_cpu.argtypes = [c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_i]
-            lib.p12_ovf_scatter_packed_cpu.restype = None
-        if hasattr(lib, "p12_ovf_pack_tokens_cuda"):
-            lib.p12_ovf_pack_tokens_cuda.argtypes = [c_vp, c_vp, c_vp, c_i, c_i, c_i, c_i, c_vp]
-            lib.p12_ovf_pack_tokens_cuda.restype = c_i
-        if hasattr(lib, "p12_ovf_unpack_blocks_cuda"):
-            lib.p12_ovf_unpack_blocks_cuda.argtypes = [c_vp, c_vp, c_i, c_i, c_i, c_i, c_i, c_vp]
-            lib.p12_ovf_unpack_blocks_cuda.restype = c_i
-        if hasattr(lib, "p12_qsa_span_update_p12_cuda"):
-            lib.p12_qsa_span_update_p12_cuda.argtypes = [
+            lib.p11b_ovf_unpack_blocks_cpu.restype = None
+        if hasattr(lib, "p11b_ovf_gather_blocks_cpu"):
+            lib.p11b_ovf_gather_blocks_cpu.argtypes = [c_vp, c_vp, c_vp, c_i, c_sz]
+            lib.p11b_ovf_gather_blocks_cpu.restype = None
+        if hasattr(lib, "p11b_ovf_scatter_packed_cpu"):
+            lib.p11b_ovf_scatter_packed_cpu.argtypes = [c_vp, c_vp, c_vp, c_vp, c_i, c_i, c_i]
+            lib.p11b_ovf_scatter_packed_cpu.restype = None
+        if hasattr(lib, "p11b_ovf_pack_tokens_cuda"):
+            lib.p11b_ovf_pack_tokens_cuda.argtypes = [c_vp, c_vp, c_vp, c_i, c_i, c_i, c_i, c_vp]
+            lib.p11b_ovf_pack_tokens_cuda.restype = c_i
+        if hasattr(lib, "p11b_ovf_unpack_blocks_cuda"):
+            lib.p11b_ovf_unpack_blocks_cuda.argtypes = [c_vp, c_vp, c_i, c_i, c_i, c_i, c_i, c_vp]
+            lib.p11b_ovf_unpack_blocks_cuda.restype = c_i
+        if hasattr(lib, "p11b_qsa_span_update_p11b_cuda"):
+            lib.p11b_qsa_span_update_p11b_cuda.argtypes = [
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_vp,
                 c_i, c_i, c_i, c_i, c_i, c_i,
                 c_sz, c_sz, c_sz, c_sz, c_sz, c_vp,
             ]
-            lib.p12_qsa_span_update_p12_cuda.restype = c_i
-        if hasattr(lib, "p12_qsa_decode_step_bt_ext"):
-            lib.p12_qsa_decode_step_bt_ext.argtypes = [
+            lib.p11b_qsa_span_update_p11b_cuda.restype = c_i
+        if hasattr(lib, "p11b_qsa_decode_step_bt_ext"):
+            lib.p11b_qsa_decode_step_bt_ext.argtypes = [
                 c_vp, c_vp, c_vp, c_i,
                 c_vp, c_i, c_i,
                 c_vp, c_i, c_i, c_i, c_vp,
@@ -161,9 +161,9 @@ def _load_qsa_span_lib():
                 c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp, c_vp,
                 c_i, c_i, c_i, c_vp, c_i, c_vp,
             ]
-            lib.p12_qsa_decode_step_bt_ext.restype = c_i
-        if hasattr(lib, "p12_qsa_bridge_cuda_ext"):
-            lib.p12_qsa_bridge_cuda_ext.argtypes = [
+            lib.p11b_qsa_decode_step_bt_ext.restype = c_i
+        if hasattr(lib, "p11b_qsa_bridge_cuda_ext"):
+            lib.p11b_qsa_bridge_cuda_ext.argtypes = [
                 c_vp, c_vp, c_vp, c_i,
                 c_vp, c_i, c_i, c_vp,
                 c_vp, c_i, c_i, c_i,
@@ -178,7 +178,7 @@ def _load_qsa_span_lib():
                 c_vp,
                 c_i, c_i, c_i, c_vp, c_i, c_vp,
             ]
-            lib.p12_qsa_bridge_cuda_ext.restype = c_i
+            lib.p11b_qsa_bridge_cuda_ext.restype = c_i
         _QSA_SPAN_LIB = lib
     except Exception as exc:
         logger.warning("Failed to load QSA span hot-cache helpers: %s", exc)
@@ -324,7 +324,7 @@ class _QsaSpanHotCache:
             (valid // self.page_size) * self.spans_per_block
             + ((valid % self.page_size) // self.span_size)
         ).to(dtype=self.inv_buf.dtype).contiguous()
-        lib.p12_qsa_span_invalidate(
+        lib.p11b_qsa_span_invalidate(
             pspans.data_ptr(),
             nv,
             self.max_pspans,
@@ -393,7 +393,7 @@ class _QsaSpanHotCache:
     def step(self, gpu_kv, cpu_kv, bt, t2r_s, idx_s, lib):
         """Update GPU hot cache for sparse decode and return (compact_idx_2d, hot_bt) or None on fallback."""
         import torch
-        if getattr(gpu_kv, "_yuzuri_cpu_p12", False) or getattr(gpu_kv, "_yuzuri_shm_role", 0) != 0:
+        if getattr(gpu_kv, "_yuzuri_cpu_p11b", False) or getattr(gpu_kv, "_yuzuri_shm_role", 0) != 0:
             bt_cpu = bt.to("cpu", dtype=torch.int32).contiguous()
             return self.decode_step_fused(
                 gpu_kv, cpu_kv, bt_cpu, int(bt_cpu.shape[0]), int(bt_cpu.shape[1]),
@@ -434,7 +434,7 @@ class _QsaSpanHotCache:
             self.slot_stamp.zero_()
             self.step_id = 1
 
-        _step_fn = lib.p12_qsa_span_cache_step_direct if (self.unified and hasattr(lib, 'p12_qsa_span_cache_step_direct')) else lib.p12_qsa_span_cache_step
+        _step_fn = lib.p11b_qsa_span_cache_step_direct if (self.unified and hasattr(lib, 'p11b_qsa_span_cache_step_direct')) else lib.p11b_qsa_span_cache_step
         rc = _step_fn(
             pspan_cpu.data_ptr(),
             idx_cpu.data_ptr(),
@@ -479,7 +479,7 @@ class _QsaSpanHotCache:
             gpu_st["stage_k"][:n_cpu_miss].copy_(pin["pin_k"][:n_cpu_miss], non_blocking=True)
             gpu_st["stage_v"][:n_cpu_miss].copy_(pin["pin_v"][:n_cpu_miss], non_blocking=True)
             gpu_st["dst_slots"][:n_cpu_miss].copy_(pin["cpu_miss_dst"][:n_cpu_miss], non_blocking=True)
-            err = lib.p12_qsa_span_scatter_cuda(
+            err = lib.p11b_qsa_span_scatter_cuda(
                 gpu_st["stage_k"].data_ptr(),
                 gpu_st["stage_v"].data_ptr(),
                 self.hot_kv.data_ptr(),
@@ -492,12 +492,12 @@ class _QsaSpanHotCache:
                 stream_ptr,
             )
             if err != 0:
-                raise RuntimeError(f"p12_qsa_span_scatter_cuda failed with CUDA error {err}")
+                raise RuntimeError(f"p11b_qsa_span_scatter_cuda failed with CUDA error {err}")
 
         if n_gpu_miss > 0:
             gpu_st["gpu_src"][:n_gpu_miss].copy_(pin["gpu_miss_src"][:n_gpu_miss], non_blocking=True)
             gpu_st["gpu_dst"][:n_gpu_miss].copy_(pin["gpu_miss_dst"][:n_gpu_miss], non_blocking=True)
-            err = lib.p12_qsa_span_copy_gpu_cuda(
+            err = lib.p11b_qsa_span_copy_gpu_cuda(
                 gpu_kv.data_ptr(),
                 self.hot_kv.data_ptr(),
                 gpu_st["gpu_src"].data_ptr(),
@@ -510,7 +510,7 @@ class _QsaSpanHotCache:
                 stream_ptr,
             )
             if err != 0:
-                raise RuntimeError(f"p12_qsa_span_copy_gpu_cuda failed with CUDA error {err}")
+                raise RuntimeError(f"p11b_qsa_span_copy_gpu_cuda failed with CUDA error {err}")
 
         pin["event"].record(stream)
         pin["recorded"] = True
@@ -540,7 +540,7 @@ class _QsaSpanHotCache:
 
         if (
             not _dp
-            and hasattr(lib, "p12_qsa_bridge_cuda")
+            and hasattr(lib, "p11b_qsa_bridge_cuda")
             and idx_s.dtype == torch.int32
             and idx_s.is_contiguous()
             and (n_wr == 0 or (wr_slots_gpu.dtype == torch.int64 and wr_slots_gpu.is_contiguous() and wr_k_gpu.is_contiguous() and wr_v_gpu.is_contiguous()))
@@ -563,18 +563,18 @@ class _QsaSpanHotCache:
             bt_stride = int(bt_cpu.shape[1])
             bt_ptr = int(bt_cpu.ctypes.data) if hasattr(bt_cpu, "ctypes") else int(bt_cpu.data_ptr())
             stream_ptr = int(torch.cuda.current_stream(self.dev).cuda_stream)
-            _cpu_p12 = bool(getattr(gpu_kv, "_yuzuri_cpu_p12", False))
+            _cpu_p11b = bool(getattr(gpu_kv, "_yuzuri_cpu_p11b", False))
             _shm_role = int(getattr(gpu_kv, "_yuzuri_shm_role", 0))
-            if (_cpu_p12 or _shm_role != 0) and hasattr(lib, "p12_qsa_bridge_cuda_ext"):
-                _p12_edim = int(getattr(gpu_kv, "_yuzuri_cpu_p12_elem_dim", 0)) if _cpu_p12 else 0
-                _c_tok = int(getattr(gpu_kv, "_yuzuri_cpu_p12_tok_bytes", self.tok_bytes)) if _cpu_p12 else self.tok_bytes
+            if (_cpu_p11b or _shm_role != 0) and hasattr(lib, "p11b_qsa_bridge_cuda_ext"):
+                _p11b_edim = int(getattr(gpu_kv, "_yuzuri_cpu_p11b_elem_dim", 0)) if _cpu_p11b else 0
+                _c_tok = int(getattr(gpu_kv, "_yuzuri_cpu_p11b_tok_bytes", self.tok_bytes)) if _cpu_p11b else self.tok_bytes
                 _c_spn = self.span_size * _c_tok
                 _c_pln = self.page_size * _c_tok
                 _c_blk = _c_pln * 2
                 _is_bf16 = 1 if gpu_kv.dtype == torch.bfloat16 else 0
                 _shm_hdr = getattr(gpu_kv, "_yuzuri_shm_hdr", None)
                 _shm_seq = getattr(gpu_kv, "_yuzuri_shm_seq", None)
-                rc = lib.p12_qsa_bridge_cuda_ext(
+                rc = lib.p11b_qsa_bridge_cuda_ext(
                     wr_slots_gpu.data_ptr() if n_wr > 0 else 0,
                     wr_k_gpu.data_ptr() if n_wr > 0 else 0,
                     wr_v_gpu.data_ptr() if n_wr > 0 else 0,
@@ -628,14 +628,14 @@ class _QsaSpanHotCache:
                     self._p_outc,
                     stream_ptr,
                     1 if self.unified else 0,
-                    _p12_edim,
+                    _p11b_edim,
                     _is_bf16,
                     _shm_hdr.data_ptr() if _shm_hdr is not None else 0,
                     _shm_role,
                     _shm_seq.data_ptr() if _shm_seq is not None else 0,
                 )
             else:
-                _br_fn = lib.p12_qsa_bridge_cuda_direct if (self.unified and hasattr(lib, 'p12_qsa_bridge_cuda_direct')) else lib.p12_qsa_bridge_cuda
+                _br_fn = lib.p11b_qsa_bridge_cuda_direct if (self.unified and hasattr(lib, 'p11b_qsa_bridge_cuda_direct')) else lib.p11b_qsa_bridge_cuda
                 rc = _br_fn(
                     wr_slots_gpu.data_ptr() if n_wr > 0 else 0,
                     wr_k_gpu.data_ptr() if n_wr > 0 else 0,
@@ -689,7 +689,7 @@ class _QsaSpanHotCache:
             if rc != 0:
                 if rc == -1:
                     return None
-                raise RuntimeError(f"p12_qsa_bridge_cuda failed with error {rc}")
+                raise RuntimeError(f"p11b_qsa_bridge_cuda failed with error {rc}")
             compact_2d = gpu_st["meta"][:n_elems].view(n_q, k_w)
             self.last_compact_2d = compact_2d
             self.eagle_reuse_mode = "last_rows"
@@ -729,18 +729,18 @@ class _QsaSpanHotCache:
 
         bt_stride = int(bt_cpu.shape[1])
         bt_ptr = int(bt_cpu.ctypes.data) if hasattr(bt_cpu, "ctypes") else int(bt_cpu.data_ptr())
-        _cpu_p12 = bool(getattr(gpu_kv, "_yuzuri_cpu_p12", False))
+        _cpu_p11b = bool(getattr(gpu_kv, "_yuzuri_cpu_p11b", False))
         _shm_role = int(getattr(gpu_kv, "_yuzuri_shm_role", 0))
-        _p12_edim = int(getattr(gpu_kv, "_yuzuri_cpu_p12_elem_dim", 0)) if _cpu_p12 else 0
-        _c_tok = int(getattr(gpu_kv, "_yuzuri_cpu_p12_tok_bytes", self.tok_bytes)) if _cpu_p12 else self.tok_bytes
+        _p11b_edim = int(getattr(gpu_kv, "_yuzuri_cpu_p11b_elem_dim", 0)) if _cpu_p11b else 0
+        _c_tok = int(getattr(gpu_kv, "_yuzuri_cpu_p11b_tok_bytes", self.tok_bytes)) if _cpu_p11b else self.tok_bytes
         _c_spn = self.span_size * _c_tok
         _c_pln = self.page_size * _c_tok
         _c_blk = _c_pln * 2
         _is_bf16 = 1 if gpu_kv.dtype == torch.bfloat16 else 0
-        if (_cpu_p12 or _shm_role != 0) and hasattr(lib, "p12_qsa_decode_step_bt_ext"):
+        if (_cpu_p11b or _shm_role != 0) and hasattr(lib, "p11b_qsa_decode_step_bt_ext"):
             _shm_hdr = getattr(gpu_kv, "_yuzuri_shm_hdr", None)
             _shm_seq = getattr(gpu_kv, "_yuzuri_shm_seq", None)
-            rc = lib.p12_qsa_decode_step_bt_ext(
+            rc = lib.p11b_qsa_decode_step_bt_ext(
                 pin["wr_slots"].data_ptr() if n_wr > 0 else 0,
                 pin["wr_k"].data_ptr() if (n_wr > 0 and _shm_role != 2) else 0,
                 pin["wr_v"].data_ptr() if (n_wr > 0 and _shm_role != 2) else 0,
@@ -781,14 +781,14 @@ class _QsaSpanHotCache:
                 self.scratch_gpu_dst.data_ptr(),
                 self.out_counts.data_ptr(),
                 1 if self.unified else 0,
-                _p12_edim,
+                _p11b_edim,
                 _is_bf16,
                 _shm_hdr.data_ptr() if _shm_hdr is not None else 0,
                 _shm_role,
                 _shm_seq.data_ptr() if _shm_seq is not None else 0,
             )
         else:
-            _bt_fn = lib.p12_qsa_decode_step_bt_direct if (self.unified and hasattr(lib, 'p12_qsa_decode_step_bt_direct')) else lib.p12_qsa_decode_step_bt
+            _bt_fn = lib.p11b_qsa_decode_step_bt_direct if (self.unified and hasattr(lib, 'p11b_qsa_decode_step_bt_direct')) else lib.p11b_qsa_decode_step_bt
             rc = _bt_fn(
                 pin["wr_slots"].data_ptr() if n_wr > 0 else 0,
                 pin["wr_k"].data_ptr() if n_wr > 0 else 0,
@@ -843,7 +843,7 @@ class _QsaSpanHotCache:
         meta_gpu = gpu_st["meta"]
         meta_gpu[:meta_len].copy_(pin["meta_out"][:meta_len], non_blocking=True)
         if n_cpu_miss > 0:
-            if _cpu_p12:
+            if _cpu_p11b:
                 _nb = n_cpu_miss * (_c_spn << 1)
                 gpu_st["stage_kv"].view(torch.uint8).reshape(-1)[:_nb].copy_(
                     pin["kv_out"].view(torch.uint8).reshape(-1)[:_nb], non_blocking=True
@@ -856,8 +856,8 @@ class _QsaSpanHotCache:
             cpu_dst_ptr = base_ptr + n_elems * 4
             gpu_src_ptr = base_ptr + (n_elems + n_cpu_miss) * 4
             gpu_dst_ptr = base_ptr + (n_elems + n_cpu_miss + n_gpu_miss) * 4
-            if _cpu_p12:
-                err = lib.p12_qsa_span_update_p12_cuda(
+            if _cpu_p11b:
+                err = lib.p11b_qsa_span_update_p11b_cuda(
                     gpu_st["stage_kv"].data_ptr(),
                     gpu_kv.data_ptr(),
                     self.hot_kv.data_ptr(),
@@ -868,7 +868,7 @@ class _QsaSpanHotCache:
                     n_gpu_miss,
                     self.spans_per_block,
                     self.span_size,
-                    _p12_edim,
+                    _p11b_edim,
                     _is_bf16,
                     _c_spn,
                     _c_tok,
@@ -878,9 +878,9 @@ class _QsaSpanHotCache:
                     stream_ptr,
                 )
                 if err != 0:
-                    raise RuntimeError(f"p12_qsa_span_update_p12_cuda failed with CUDA error {err}")
+                    raise RuntimeError(f"p11b_qsa_span_update_p11b_cuda failed with CUDA error {err}")
             else:
-                err = lib.p12_qsa_span_update_cuda(
+                err = lib.p11b_qsa_span_update_cuda(
                     gpu_st["stage_kv"].data_ptr(),
                     gpu_kv.data_ptr(),
                     self.hot_kv.data_ptr(),
@@ -896,7 +896,7 @@ class _QsaSpanHotCache:
                     stream_ptr,
                 )
                 if err != 0:
-                    raise RuntimeError(f"p12_qsa_span_update_cuda failed with CUDA error {err}")
+                    raise RuntimeError(f"p11b_qsa_span_update_cuda failed with CUDA error {err}")
 
         pin["event"].record(stream)
         pin["recorded"] = True

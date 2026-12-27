@@ -33,9 +33,9 @@ class TestPlanLaunch(unittest.TestCase):
         }
         r = self._run_plan(dense_d512, ctx=86016, mtp=0)
         self.assertLessEqual(r["gpu_memory_utilization"], 0.87)
-        self.assertEqual(r["max_num_batched_tokens"], 1024)
+        self.assertEqual(r["max_num_batched_tokens"], 512)
         self.assertEqual(r["gemm_attn_kb"], 512)
-        self.assertFalse(r["p12_embed_uva"])
+        self.assertFalse(r["p11b_embed_uva"])
         self.assertEqual(r["cpu_overflow_gib"], 0.0)
 
     def test_qsa_auto_switches_to_overflow_at_512k_and_keeps_32k_on_gpu(self):
@@ -55,7 +55,7 @@ class TestPlanLaunch(unittest.TestCase):
         self.assertEqual(r32["cpu_overflow_gib"], 0.0)
         self.assertEqual(r32["gpu_memory_utilization"], 0.90)
         self.assertEqual(r32["max_num_batched_tokens"], 2048)
-        self.assertTrue(r32["p12_embed_uva"])
+        self.assertTrue(r32["p11b_embed_uva"])
         self.assertGreater(r512["cpu_overflow_gib"], 5.0)
         self.assertEqual(r512["qsa_stage_mib"], 200)
         self.assertEqual(r512["max_num_batched_tokens"], 2048)

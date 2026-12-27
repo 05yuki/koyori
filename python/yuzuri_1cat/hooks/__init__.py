@@ -1,4 +1,4 @@
-"""Built-in runtime hooks for Koyori (model-agnostic & GPU-agnostic p12 runtime)."""
+"""Built-in runtime hooks for Koyori (model-agnostic & GPU-agnostic p11b runtime)."""
 from yuzuri_1cat.hooks import (  # noqa: F401
     compile_cache_factors,
     cpu_overflow_kv,
@@ -6,12 +6,12 @@ from yuzuri_1cat.hooks import (  # noqa: F401
     qwen4_config_compat,
     qsa_sm70_head_pad,
     hybrid_kv_page_scale,
-    p12_linear,
-    p12_moe,
-    p12_kv,
-    p12_ple,
-    p12_cache_skip,
-    p12_embed_uva,
+    p11b_linear,
+    p11b_moe,
+    p11b_kv,
+    p11b_ple,
+    p11b_cache_skip,
+    p11b_embed_uva,
     on_demand_vision,
     vmm_lend,
     sm70_fp8_decode,

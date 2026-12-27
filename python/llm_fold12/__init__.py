@@ -1,7 +1,7 @@
 """Compatibility alias forwarding ``llm_fold12`` to ``koyori``."""
 from koyori import (
     FoldSummary,
-    P12Linear,
+    P11BLinear,
     __all__,
     __version__,
     _features,
